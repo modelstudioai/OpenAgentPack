@@ -49,8 +49,8 @@ Self 指代当前协调 Agent，不创建额外受管资源；导出和漂移比
 有效权限变化参与 Agent 漂移比较，等价的继承与显式配置不会重复产生差异；普通允许配置保留原比较基线。
 审批仅对主智能体生效，既有 Session 保持创建时的 Agent 版本。校验会拒绝项目内被引用成员和委派 Self 的有效 `ask` 策略；
 若默认 `ask` 已被所有启用工具的 `allow` 覆盖，则仍可通过。外部 `{ agent_id }` 没有本地工具声明，离线校验不推断其远端策略。
-导出会保留工具组默认策略与启用工具的覆盖；默认启用全部工具且带审批策略的远端工具组无法无损表示为显式工具列表，
-导出会明确拒绝，请先关闭工具组默认启用并逐项启用所需工具。详见官方
+导出会保留工具组默认策略和单工具审批设置。默认启用的工具组配置了单工具例外或 MCP 工具时，
+`tools.default_enabled` 保留未列出工具的默认启用状态，`tools.disabled_builtins` 记录明确禁用的工具。详见官方
 [Agent 工具配置](https://help.aliyun.com/zh/model-studio/managed-agents-builtin-tools)与
 [创建 Agent API](https://help.aliyun.com/zh/model-studio/agent-create)。
 

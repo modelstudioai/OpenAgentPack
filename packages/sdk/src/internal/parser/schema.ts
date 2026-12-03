@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { canonicalToolName } from "../utils/tool-permissions.ts";
+import { KNOWLEDGE_SEARCH_TOOL } from "../validation/bailian.ts";
 
 const networkingSchema = z.object({
 	type: z.enum(["unrestricted", "limited"]),
@@ -189,37 +190,57 @@ const mcpToolkitSchema = z
 		configs: t.configs,
 	}));
 
-const toolsSchema = z
-	.object({
-		builtin: z.array(z.string()),
-		default_permission: z.enum(["allow", "ask"]).optional(),
-		mcp: z.array(mcpToolkitSchema).optional(),
-		permissions: z.record(z.string(), z.enum(["allow", "ask"])).optional(),
-	})
-	.superRefine((tools, ctx) => {
-		const enabled = new Set(tools.builtin.map(canonicalToolName));
-		const seen = new Map<string, string>();
-		for (const key of Object.keys(tools.permissions ?? {})) {
-			const canonical = canonicalToolName(key);
-			const previous = seen.get(canonical);
-			if (previous) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["permissions", key],
-					message: `duplicates permission key '${previous}' after tool-name normalization`,
-				});
-			} else {
-				seen.set(canonical, key);
-			}
-			if (!enabled.has(canonical)) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["permissions", key],
-					message: `references tool '${key}' which is not enabled in tools.builtin`,
-				});
-			}
+const toolsSchema = z.object({
+	builtin: z.array(z.string()),
+	default_enabled: z.boolean().optional(),
+	disabled_builtins: z.array(z.string().trim().min(1)).optional(),
+	default_permission: z.enum(["allow", "ask"]).optional(),
+	mcp: z.array(mcpToolkitSchema).optional(),
+	permissions: z.record(z.string(), z.enum(["allow", "ask"])).optional(),
+});
+
+function validateAgentTools(
+	agent: { tools?: z.infer<typeof toolsSchema>; knowledge_application_id?: string },
+	ctx: z.RefinementCtx,
+): void {
+	const tools = agent.tools;
+	if (!tools) return;
+	const enabled = new Set(tools.builtin.map(canonicalToolName));
+	if (agent.knowledge_application_id) enabled.add(canonicalToolName(KNOWLEDGE_SEARCH_TOOL));
+	const disabled = new Set<string>();
+	for (const name of tools.disabled_builtins ?? []) {
+		const canonical = canonicalToolName(name);
+		if (enabled.has(canonical) || disabled.has(canonical)) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["tools", "disabled_builtins"],
+				message: `duplicate or conflicting builtin '${name}'`,
+			});
 		}
-	});
+		disabled.add(canonical);
+	}
+	const seen = new Map<string, string>();
+	for (const key of Object.keys(tools.permissions ?? {})) {
+		const canonical = canonicalToolName(key);
+		const previous = seen.get(canonical);
+		if (previous) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["tools", "permissions", key],
+				message: `duplicates permission key '${previous}' after tool-name normalization`,
+			});
+		} else {
+			seen.set(canonical, key);
+		}
+		if (!enabled.has(canonical) && !disabled.has(canonical) && tools.default_enabled === undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["tools", "permissions", key],
+				message: `references tool '${key}' which is not enabled in tools.builtin`,
+			});
+		}
+	}
+}
 
 const multiagentSchema = z
 	.object({
@@ -309,34 +330,37 @@ const sessionResourceSchema = z.discriminatedUnion("type", [
 
 export const sessionResourcesSchema = z.array(sessionResourceSchema);
 
-const agentSchema = z.object({
-	name: z.string().optional(),
-	description: z.string().optional(),
-	model: z.union([z.string(), z.record(z.string(), z.string())]),
-	instructions: z.string(),
-	environment: z.string().optional(),
-	tunnel: z.string().optional(),
-	provider: z.string().optional(),
-	tools: toolsSchema.optional(),
-	mcp_servers: z.array(mcpServerSchema).optional(),
-	skills: z.array(z.union([z.string(), agentSkillRefSchema])).optional(),
-	vault: z.string().optional(),
-	memory_stores: z.array(z.string()).optional(),
-	files: z.array(z.union([z.string().min(1), agentFileMountSchema])).optional(),
-	default_memory_store: z
-		.object({
-			name: z.string().trim().min(1).max(255),
-			description: z.string().max(1024).optional(),
-			delete_on_destroy: z.boolean().optional().default(false),
-		})
-		.optional(),
-	resources: sessionResourcesSchema.optional(),
-	multiagent: multiagentSchema.optional(),
-	metadata: z.record(z.string(), z.string()).optional(),
-	environment_variables: z.record(z.string().min(1), z.string()).optional(),
-	managed_tool_config: managedToolConfigSchema.optional(),
-	delivery: z.record(z.string(), agentDeliverySchema).optional(),
-});
+const agentSchema = z
+	.object({
+		name: z.string().optional(),
+		description: z.string().optional(),
+		model: z.union([z.string(), z.record(z.string(), z.string())]),
+		instructions: z.string(),
+		environment: z.string().optional(),
+		tunnel: z.string().optional(),
+		provider: z.string().optional(),
+		tools: toolsSchema.optional(),
+		knowledge_application_id: z.string().trim().min(1).optional(),
+		mcp_servers: z.array(mcpServerSchema).optional(),
+		skills: z.array(z.union([z.string(), agentSkillRefSchema])).optional(),
+		vault: z.string().optional(),
+		memory_stores: z.array(z.string()).optional(),
+		files: z.array(z.union([z.string().min(1), agentFileMountSchema])).optional(),
+		default_memory_store: z
+			.object({
+				name: z.string().trim().min(1).max(255),
+				description: z.string().max(1024).optional(),
+				delete_on_destroy: z.boolean().optional().default(false),
+			})
+			.optional(),
+		resources: sessionResourcesSchema.optional(),
+		multiagent: multiagentSchema.optional(),
+		metadata: z.record(z.string(), z.string()).optional(),
+		environment_variables: z.record(z.string().min(1), z.string()).optional(),
+		managed_tool_config: managedToolConfigSchema.optional(),
+		delivery: z.record(z.string(), agentDeliverySchema).optional(),
+	})
+	.superRefine(validateAgentTools);
 
 const channelSchema = z.object({
 	provider: z.string().optional(),

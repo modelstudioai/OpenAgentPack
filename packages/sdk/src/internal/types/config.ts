@@ -184,6 +184,8 @@ export interface AgentDecl {
 	tunnel?: string;
 	provider?: ProviderName;
 	tools?: AgentToolsDecl;
+	/** Published knowledge retrieval service bound to this Bailian Agent. */
+	knowledge_application_id?: string;
 	mcp_servers?: McpServerDecl[];
 	skills?: AgentSkillDecl[];
 	vault?: string;
@@ -254,6 +256,10 @@ export interface AgentSkillRefDecl {
 
 export interface AgentToolsDecl {
 	builtin: string[];
+	/** Bailian builtin_toolkit default; omitted tools and explicit builtin lists retain their existing defaults. */
+	default_enabled?: boolean;
+	/** Bailian builtins explicitly disabled in the toolkit. */
+	disabled_builtins?: string[];
 	/** Permission inherited by every enabled builtin without an explicit override. */
 	default_permission?: "allow" | "ask";
 	mcp?: AgentMcpToolkitDecl[];

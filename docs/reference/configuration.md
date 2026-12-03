@@ -334,6 +334,7 @@ agents:
     tunnel: <string>              # optional; Qoder BYOC tunnel name
     provider: <string>
     tools: { builtin: [...], default_permission: allow, mcp: [...], permissions: {...} }
+    knowledge_application_id: aid-example  # optional; Bailian knowledge retrieval service ID
     mcp_servers: [ { name, type?, url? } ]
     skills: [ <string> | { type, skill_id, version? } ]
     vault: <string>
@@ -407,9 +408,12 @@ If the preflight cannot resolve the Identity, Template, or Store lookup, destroy
 | `provider` | string | no | Pin the agent to one provider. |
 | `files` | `(string \| { file, mount_path })[]` | no | String references are inherited by Qoder Forward Templates; objects mount declared top-level Files into every new Session. `file` is the logical File name; the path is normalized under the provider mount root. |
 | `tools.builtin` | string[] | yes (in `tools`) | Lowercase tool names. |
+| `tools.default_enabled` | boolean | no | Bailian default for unlisted builtin tools. Set to `true` to keep the provider's default toolkit enabled alongside a knowledge binding or MCP toolkit. |
+| `tools.disabled_builtins` | string[] | no | Bailian builtin tools to explicitly disable, including exceptions to a default-enabled toolkit. |
 | `tools.default_permission` | `"allow"` \| `"ask"` | no | Permission inherited by enabled builtins; defaults to `allow`. |
-| `tools.permissions` | map<string,`"allow"`\|`"ask"`> | no | Case- and separator-insensitive overrides for enabled builtins. Unknown and duplicate normalized names are rejected. |
+| `tools.permissions` | map<string,`"allow"`\|`"ask"`> | no | Per-tool approval overrides. When `tools.default_enabled` is explicit, a permission can name a tool whose enablement follows that default. Names are case- and separator-insensitive and must be unique after normalization. |
 | `tools.mcp[]` | McpToolkitDecl[] | no | Select tools from an official MCP server. |
+| `knowledge_application_id` | string | no | Bind a Bailian knowledge retrieval service by its service ID. Apply a different ID to switch services. To detach, remove the field and any explicit `search_knowledgebases` tool or permission entry, then apply. |
 | `mcp_servers[]` | `{ name, type?, url? }` | no | URL (`url`/`http`) or `official` MCP server. |
 | `skills[]` | string \| AgentSkillRef | no | Skill name or `{ type: "official"\|"custom", skill_id, version? }`. |
 | `vault` | string | no | Vault name. |

@@ -1,0 +1,10 @@
+version: "1"
+providers:
+  bailian:
+    api_key: fixture
+    base_url: https://fixture.invalid/api/v1/agentstudio
+agents:
+  assistant:
+    model: performance
+    instructions: Answer from project documentation.
+    knowledge_application_id: aid-project-docs

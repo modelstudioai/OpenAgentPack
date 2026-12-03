@@ -14,6 +14,7 @@ import { providerMountPrefix, resolveSandboxMountPath } from "../utils/sandbox-m
 import {
 	collectBailianSubagentToolPermissionDiagnostics,
 	findMissingBailianMcpToolConfigs,
+	getBailianKnowledgeBindingIssue,
 } from "../validation/bailian.ts";
 import { getDeploymentEnvironmentVariablesIssue } from "../validation/deployment-environment.ts";
 import { resolveAgentMaterialization } from "./agent-materialization.ts";
@@ -360,6 +361,28 @@ export function collectProviderCapabilities(
 				name,
 				provider: providerName,
 			};
+			if (providerName === "bailian") {
+				const issue = getBailianKnowledgeBindingIssue(agent);
+				if (issue) {
+					diagnostics.error("bailian.agent.knowledge_application_id.required", `agent.${name}: ${issue}`, address);
+				}
+			} else if (agent.knowledge_application_id !== undefined) {
+				diagnostics.error(
+					`${providerName}.agent.knowledge_application_id.unsupported`,
+					`agent.${name}: knowledge_application_id requires the bailian provider. / 知识检索服务绑定仅支持百炼。`,
+					address,
+				);
+			}
+			if (
+				providerName !== "bailian" &&
+				(agent.tools?.default_enabled !== undefined || agent.tools?.disabled_builtins !== undefined)
+			) {
+				diagnostics.error(
+					`${providerName}.agent.tool_defaults.unsupported`,
+					`agent.${name}: tools.default_enabled and tools.disabled_builtins are supported only by Bailian.`,
+					address,
+				);
+			}
 			const asksForApproval =
 				agent.tools?.default_permission === "ask" ||
 				Object.values(agent.tools?.permissions ?? {}).some((permission) => permission === "ask");

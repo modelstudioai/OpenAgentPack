@@ -98,6 +98,7 @@ import type {
 } from "../../types/webhook.ts";
 import { compactDeep, stripAgentsMetadata } from "../../utils/comparable.ts";
 import { sha256 } from "../../utils/hash.ts";
+import { KNOWLEDGE_SEARCH_TOOL } from "../../validation/bailian.ts";
 import { isDeploymentEnvironmentVariableMap } from "../../validation/deployment-environment.ts";
 import { toRemoteResource } from "../base-client.ts";
 import { preserveDeploymentFilesOnConflict } from "../deployment-conflict.ts";
@@ -136,6 +137,7 @@ import {
 	agentToDecl,
 	envToDecl,
 	fileToDecl,
+	findKnowledgeBinding,
 	mapAgent,
 	mapCredential,
 	mapDeployment,
@@ -383,6 +385,7 @@ export class BailianAdapter implements ProviderAdapter {
 					string,
 					unknown
 				>,
+				decl,
 			);
 		}
 		return null;
@@ -421,7 +424,7 @@ export class BailianAdapter implements ProviderAdapter {
 			description: raw.description,
 			model: normalizeBailianModel(raw.model),
 			instructions: raw.system,
-			tools: normalizeBailianTools(raw.tools),
+			tools: normalizeBailianTools(raw.tools, (decl as AgentDecl | undefined)?.tools?.default_enabled !== undefined),
 			mcp_servers: normalizeBailianMcpServers(raw.mcp_servers),
 			multiagent: comparableMultiagentField(raw.multiagent, "managed", true),
 			metadata: stripAgentsMetadata(raw.metadata),
@@ -1550,7 +1553,7 @@ function bailianPermissionType(value: unknown): unknown {
 	return value && typeof value === "object" ? (value as Record<string, unknown>).type : value;
 }
 
-function normalizeBailianTools(value: unknown): unknown {
+function normalizeBailianTools(value: unknown, explicitDefaults: boolean): unknown {
 	if (!Array.isArray(value)) return undefined;
 	const builtins = value.find(
 		(t) => t && typeof t === "object" && (t as Record<string, unknown>).type === "builtin_toolkit",
@@ -1559,12 +1562,33 @@ function normalizeBailianTools(value: unknown): unknown {
 
 	const configs = builtins.configs;
 	if (!Array.isArray(configs)) return undefined;
-	const enabledConfigs = configs
-		.map((c) => c as Record<string, unknown>)
-		.filter((c) => c.enabled !== false && typeof c.name === "string");
-	const enabled = enabledConfigs.map((c) => c.name as string);
-	const defaults = builtins.default_config as { permission_policy?: unknown } | undefined;
+	const namedConfigs = configs.map((c) => c as Record<string, unknown>).filter((c) => typeof c.name === "string");
+	const defaults = builtins.default_config as { enabled?: boolean; permission_policy?: unknown } | undefined;
+	const defaultEnabled = defaults?.enabled !== false;
+	const binding = findKnowledgeBinding(namedConfigs, defaultEnabled);
+	const knowledgeApplicationId = binding?.id;
+	const enabledConfigs = namedConfigs.filter((tool) => tool.enabled === true || tool === binding?.tool);
+	const enabled = enabledConfigs
+		.map((tool) => tool.name as string)
+		.filter((name) => !knowledgeApplicationId || name !== KNOWLEDGE_SEARCH_TOOL);
 	const inherited = bailianPermissionType(defaults?.permission_policy) ?? "always_allow";
+	const disabled = defaultEnabled
+		? namedConfigs
+				.filter((tool) => tool.enabled === false)
+				.map((tool) => tool.name as string)
+				.sort()
+		: [];
+	const permissionOnly = Object.fromEntries(
+		namedConfigs
+			.filter((tool) => tool.enabled === undefined && tool !== binding?.tool && tool.permission_policy)
+			.map((tool) => [tool.name, bailianPermissionType(tool.permission_policy)]),
+	);
+	const compareDefaults =
+		explicitDefaults ||
+		!!knowledgeApplicationId ||
+		!!Object.keys(permissionOnly).length ||
+		!!disabled.length ||
+		(defaults?.enabled === true && (enabledConfigs.length > 0 || inherited !== "always_allow"));
 	const permissions = Object.fromEntries(
 		enabledConfigs.flatMap((tool) => {
 			const permission = bailianPermissionType(tool.permission_policy) ?? inherited;
@@ -1573,7 +1597,17 @@ function normalizeBailianTools(value: unknown): unknown {
 		}),
 	);
 
-	return enabled.length ? { builtin: enabled, ...(Object.keys(permissions).length ? { permissions } : {}) } : undefined;
+	return enabledConfigs.length || compareDefaults
+		? {
+				builtin: enabled,
+				...(knowledgeApplicationId ? { knowledge_application_id: knowledgeApplicationId } : {}),
+				...(compareDefaults ? { default_enabled: defaultEnabled } : {}),
+				...(compareDefaults && inherited !== "always_allow" ? { default_permission: inherited } : {}),
+				...(disabled.length ? { disabled_builtins: disabled } : {}),
+				...(Object.keys(permissionOnly).length ? { permission_only: permissionOnly } : {}),
+				...(Object.keys(permissions).length ? { permissions } : {}),
+			}
+		: undefined;
 }
 
 function normalizeBailianMcpServers(value: unknown): unknown {

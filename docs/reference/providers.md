@@ -33,7 +33,7 @@ The adapter maps them to `permission_policy: {type: "always_allow" | "always_ask
 Effective policy changes participate in Agent drift comparison, while equivalent inherited and explicit policies compare equally.
 Approval applies to the main Agent only; existing Sessions retain the Agent version used at creation.
 Validation rejects effective `ask` policies on project-declared roster members and delegated Self; defaults fully overridden by `allow` remain valid.
-Export preserves toolkit defaults and enabled-tool overrides. A default-enabled toolkit with approval policies cannot be represented losslessly by an explicit tool list, so export stops with a diagnostic; explicitly select its tools first.
+Export preserves the toolkit default and per-tool approvals. For a default-enabled toolkit with individual overrides or MCP selections, `tools.default_enabled` keeps unlisted builtins enabled and `tools.disabled_builtins` records explicit exceptions.
 See the official [Agent tools](https://help.aliyun.com/zh/model-studio/managed-agents-builtin-tools) and
 [Create Agent API](https://help.aliyun.com/zh/model-studio/agent-create) contracts.
 

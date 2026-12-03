@@ -12,6 +12,54 @@ const adapter = () => new BailianAdapter("sk-fixture", undefined, "https://provi
 const refs = { skill_ids: [] };
 
 describe("Bailian builtin-tool approval contract", () => {
+	test("绑定检索服务后可直接给检索工具配置审批", async () => {
+		const tool = "search_knowledgebases";
+		const parse = (provider: string, knowledgeId?: string) =>
+			resolveProjectConfigFromObject(
+				{
+					version: "1",
+					providers: { [provider]: {} },
+					agents: {
+						assistant: {
+							model: "auto",
+							instructions: "",
+							knowledge_application_id: knowledgeId,
+							tools: { builtin: ["read"], permissions: { [tool]: "ask" } },
+						},
+					},
+				},
+				{ projectName: "knowledge-approval" },
+			);
+		for (const provider of ["bailian", "qoder"]) {
+			await expect(parse(provider)).rejects.toThrow("not enabled in tools.builtin");
+		}
+		const { config } = await parse("bailian", "aid-support");
+		expect(validateProjectConfig(config)).toEqual([]);
+		const requests: unknown[] = [];
+		setDefaultFetch(async (_input, init) => {
+			requests.push(JSON.parse(String(init?.body)).tools);
+			return Response.json({ id: "agent_fixture", version: 1 });
+		});
+		await adapter().createAgent("assistant", config.agents!.assistant!, refs);
+		expect(requests).toEqual([
+			[
+				{
+					type: "builtin_toolkit",
+					default_config: { enabled: false },
+					configs: [
+						{ name: "read", enabled: true },
+						{
+							name: tool,
+							enabled: true,
+							params: { knowledge_application_id: "aid-support" },
+							permission_policy: { type: "always_ask" },
+						},
+					],
+				},
+			],
+		]);
+	});
+
 	test.each([
 		"allow",
 		"ask",
@@ -136,27 +184,31 @@ describe("Bailian builtin-tool approval contract", () => {
 		expect(exported?.decl.tools).toEqual({ builtin: [], default_permission: "ask" });
 	});
 
-	test("无法枚举默认启用的工具时，拒绝有损导出审批策略", async () => {
-		setDefaultFetch(async () =>
-			Response.json({
-				data: [
-					{
-						id: "agent_fixture",
-						name: "assistant",
-						model: { id: "auto" },
-						system: "",
-						tools: [
-							{
-								type: "builtin_toolkit",
-								default_config: { enabled: true, permission_policy: { type: "always_ask" } },
-								configs: [],
-							},
-						],
-					},
-				],
-			}),
+	test("导出并再次发布默认启用且需要审批的工具，不需要枚举服务端工具名", async () => {
+		const tools = [
+			{
+				type: "builtin_toolkit",
+				default_config: { enabled: true, permission_policy: { type: "always_ask" } },
+				configs: [],
+			},
+		];
+		const remote = { id: "agent_fixture", name: "assistant", model: { id: "auto" }, system: "", tools };
+		const writes: unknown[] = [];
+		setDefaultFetch(async (_input, init) => {
+			if (!init?.method || init.method === "GET") return Response.json({ data: [remote] });
+			writes.push(JSON.parse(String(init.body)).tools);
+			return Response.json(remote);
+		});
+		const provider = adapter();
+		const [exported] = await provider.exportResources("agent");
+		const loaded = await resolveProjectConfigFromObject(
+			{ version: "1", providers: { bailian: {} }, agents: { assistant: exported!.decl } },
+			{ projectName: "default-approval" },
 		);
-		await expect(adapter().exportResources("agent")).rejects.toThrow("sync.agent.tool_permissions.implicit_tools");
+		const agent = loaded.config.agents!.assistant!;
+		expect(agent.tools).toMatchObject({ builtin: [], default_enabled: true, default_permission: "ask" });
+		await provider.createAgent("assistant", agent, refs);
+		expect(writes).toEqual([tools]);
 	});
 
 	test("keeps allow-only baselines unchanged and detects remote approval drift", async () => {

@@ -13,16 +13,36 @@ import type {
 import type { ManagedSessionBindings } from "../../types/session.ts";
 import { compactDeep, stripAgentsMetadata } from "../../utils/comparable.ts";
 import { resolveSandboxMountPath } from "../../utils/sandbox-mount.ts";
+import { canonicalToolName, permissionFromWire, toPermissionPolicy } from "../../utils/tool-permissions.ts";
 import {
-	canonicalToolName,
-	permissionFromWire,
-	permissionOverridesFromWire,
-	resolveBuiltinTools,
-	toPermissionPolicy,
-} from "../../utils/tool-permissions.ts";
+	bailianBuiltinTools,
+	getBailianKnowledgeBindingIssue,
+	KNOWLEDGE_SEARCH_TOOL,
+} from "../../validation/bailian.ts";
 import { assertDeploymentEnvironmentVariables } from "../../validation/deployment-environment.ts";
 import type { MappingOperation, ResolvedAgentRefs, ResolvedDeploymentRefs } from "../interface.ts";
 import { injectMetadata, secretPlaceholder } from "../sync-mapping.ts";
+
+const BAILIAN_BUILTINS = new Set([
+	"bash",
+	"read",
+	"write",
+	"edit",
+	"glob",
+	"grep",
+	"web_search",
+	"web_fetch",
+	"mark_artifacts",
+	KNOWLEDGE_SEARCH_TOOL,
+]);
+const BUILTIN_WIRE_NAMES = new Map([...BAILIAN_BUILTINS].map((name) => [canonicalToolName(name), name]));
+
+interface BailianBuiltinConfig {
+	name: string;
+	enabled?: boolean;
+	permission_policy?: ReturnType<typeof toPermissionPolicy>;
+	params?: { knowledge_application_id: string };
+}
 
 export function mapEnvironment(name: string, decl: EnvironmentDecl, projectName?: string): unknown {
 	const config: Record<string, unknown> = { type: "cloud" };
@@ -165,6 +185,20 @@ export function envToDecl(raw: Record<string, unknown>): Record<string, unknown>
 	}) as Record<string, unknown>;
 }
 
+/** Read the enabled service binding from a Bailian builtin toolkit. */
+export function findKnowledgeBinding<Config extends { name?: unknown; enabled?: unknown; params?: unknown }>(
+	configs: Config[],
+	defaultEnabled: boolean,
+): { tool: Config; id: string } | undefined {
+	for (const tool of configs) {
+		if (tool.name !== KNOWLEDGE_SEARCH_TOOL || (tool.enabled ?? defaultEnabled) !== true) continue;
+		const params = tool.params as { knowledge_application_id?: unknown } | undefined;
+		const id = params?.knowledge_application_id;
+		if (typeof id === "string" && id.trim()) return { tool, id: id.trim() };
+	}
+	return undefined;
+}
+
 /** Reverse-map a remote agent into an AgentDecl-shaped object for agents.yaml. */
 export function agentToDecl(
 	raw: Record<string, unknown>,
@@ -177,7 +211,10 @@ export function agentToDecl(
 	// Reverse-map tools: extract builtin names from builtin_toolkit configs
 	let builtinTools: string[] | undefined;
 	let builtinDefaultPermission: "allow" | "ask" | undefined;
+	let builtinDefaultEnabled: boolean | undefined;
+	let disabledBuiltins: string[] | undefined;
 	let builtinPermissions: Record<string, "allow" | "ask"> | undefined;
+	let knowledgeApplicationId: string | undefined;
 	if (tools?.length) {
 		const toolset = tools.find((t) => t.type === "builtin_toolkit");
 		if (toolset) {
@@ -185,22 +222,45 @@ export function agentToDecl(
 				name: string;
 				enabled?: boolean;
 				permission_policy?: unknown;
+				params?: unknown;
 			}>;
-			builtinTools = configs.filter((c) => c.enabled !== false).map((c) => c.name);
 			const defaults = toolset.default_config as { enabled?: boolean; permission_policy?: unknown } | undefined;
-			builtinDefaultPermission = permissionFromWire(defaults?.permission_policy);
-			builtinPermissions = permissionOverridesFromWire(configs);
-			// A default-enabled toolkit has an open-ended provider-owned tool catalogue.
-			// The schema can only enumerate enabled tools; guessing would lose policies.
+			const defaultEnabled = defaults?.enabled !== false;
+			const binding = findKnowledgeBinding(configs, defaultEnabled);
+			knowledgeApplicationId = binding?.id;
 			if (
-				defaults?.enabled === true &&
-				(builtinDefaultPermission === "ask" || Object.values(builtinPermissions ?? {}).includes("ask"))
+				!knowledgeApplicationId &&
+				configs.some((tool) => tool.name === KNOWLEDGE_SEARCH_TOOL && tool.enabled === true)
 			) {
 				throw new UserError(
-					"sync.agent.tool_permissions.implicit_tools: Cannot export approval policies from a default-enabled Bailian toolkit. Set default_config.enabled to false and explicitly enable each required tool before exporting. / 默认启用全部工具的审批策略无法无损导出；请关闭默认启用并显式列出所需工具。",
+					"sync.agent.knowledge_application_id.missing: The enabled search_knowledgebases tool has no retrieval service ID.",
 				);
 			}
-			if (!builtinTools.length && defaults?.enabled !== false) builtinTools = undefined;
+			builtinDefaultPermission = permissionFromWire(defaults?.permission_policy);
+			builtinTools = [];
+			let needsExplicitDefaults = false;
+			for (const config of configs) {
+				const permission = permissionFromWire(config.permission_policy);
+				if (config.enabled === false) {
+					if (!defaultEnabled) continue;
+					disabledBuiltins ??= [];
+					disabledBuiltins.push(config.name);
+				} else if (config.enabled === true || config === binding?.tool) {
+					if (config.name !== KNOWLEDGE_SEARCH_TOOL || permission) builtinTools.push(config.name);
+					if (!BAILIAN_BUILTINS.has(config.name)) needsExplicitDefaults = true;
+				} else if (permission) {
+					// Retain a permission-only override without converting it into an enabled tool.
+					needsExplicitDefaults = true;
+				}
+				if (permission) {
+					builtinPermissions ??= {};
+					builtinPermissions[config.name] = permission;
+				}
+			}
+			const hasToolSettings =
+				builtinTools.length || disabledBuiltins || builtinPermissions || builtinDefaultPermission || mcpServers?.length;
+			if (needsExplicitDefaults || (defaultEnabled && hasToolSettings)) builtinDefaultEnabled = defaultEnabled;
+			if (defaultEnabled && !hasToolSettings) builtinTools = undefined;
 		}
 	}
 
@@ -212,6 +272,14 @@ export function agentToDecl(
 			type: s.type as string,
 		}));
 	}
+	const mcpToolkits = tools
+		?.filter((tool) => tool.type === "mcp_toolkit")
+		.map((tool) => ({
+			type: tool.type,
+			mcp_server_name: tool.mcp_server_name,
+			default_config: tool.default_config,
+			configs: tool.configs,
+		}));
 
 	// Reverse-map skills (Bailian uses "customer" for custom type)
 	let skillDecls: Array<Record<string, unknown>> | undefined;
@@ -232,8 +300,16 @@ export function agentToDecl(
 		description: raw.description as string | undefined,
 		model: modelValue,
 		instructions: raw.system as string | undefined,
+		knowledge_application_id: knowledgeApplicationId,
 		tools: builtinTools
-			? { builtin: builtinTools, default_permission: builtinDefaultPermission, permissions: builtinPermissions }
+			? {
+					builtin: builtinTools,
+					default_enabled: builtinDefaultEnabled,
+					disabled_builtins: disabledBuiltins,
+					default_permission: builtinDefaultPermission,
+					permissions: builtinPermissions,
+					mcp: mcpToolkits?.length ? mcpToolkits : undefined,
+				}
 			: undefined,
 		mcp_servers: mcpServerDecls,
 		skills: skillDecls,
@@ -275,50 +351,50 @@ export function mapAgent(
 		body.metadata = decl.metadata;
 	}
 
-	// Tools: builtin_toolkit + mcp_toolkit blocks
-	const BAILIAN_BUILTINS = new Set([
-		"bash",
-		"read",
-		"write",
-		"edit",
-		"glob",
-		"grep",
-		"web_search",
-		"web_fetch",
-		"mark_artifacts",
-	]);
-	if (decl.tools) {
-		const permissionNames = new Set(Object.keys(decl.tools.permissions ?? {}).map(canonicalToolName));
-		const toolConfigs = resolveBuiltinTools(decl.tools, {
-			supportedWireNames: BAILIAN_BUILTINS,
-		}).map((tool) => ({
-			name: tool.wireName,
+	const bindingIssue = getBailianKnowledgeBindingIssue(decl);
+	if (bindingIssue) throw new UserError(`agent.${name}: ${bindingIssue}`);
+	const knowledgeApplicationId = decl.knowledge_application_id?.trim();
+
+	// Resolve the usual portable builtin names. Explicit Bailian toolkit defaults can also carry provider-native exceptions.
+	const toolConfigs = new Map<string, BailianBuiltinConfig>();
+	const builtinSettings = bailianBuiltinTools(decl);
+	for (const name of builtinSettings.builtin) {
+		const key = canonicalToolName(name);
+		const wireName = BUILTIN_WIRE_NAMES.get(key) ?? (builtinSettings.default_enabled !== undefined ? name : undefined);
+		if (!wireName) continue;
+		toolConfigs.set(key, {
+			name: wireName,
 			enabled: true,
-			...(permissionNames.has(canonicalToolName(tool.configuredName))
-				? { permission_policy: toPermissionPolicy(tool.permission) }
+			...(wireName === KNOWLEDGE_SEARCH_TOOL && knowledgeApplicationId
+				? { params: { knowledge_application_id: knowledgeApplicationId } }
 				: {}),
-		}));
-		body.tools = [
-			{
-				type: "builtin_toolkit",
-				default_config: {
-					enabled: false,
-					...(decl.tools.default_permission
-						? { permission_policy: toPermissionPolicy(decl.tools.default_permission) }
-						: {}),
-				},
-				configs: toolConfigs,
-			},
-		];
-	} else {
-		body.tools = [
-			{
-				type: "builtin_toolkit",
-				default_config: { enabled: true },
-				configs: [],
-			},
-		];
+		});
 	}
+	for (const name of builtinSettings.disabled_builtins ?? []) {
+		const key = canonicalToolName(name);
+		toolConfigs.set(key, { name: BUILTIN_WIRE_NAMES.get(key) ?? name, enabled: false });
+	}
+	for (const [name, permission] of Object.entries(builtinSettings.permissions ?? {})) {
+		const key = canonicalToolName(name);
+		const config = toolConfigs.get(key);
+		const policy = toPermissionPolicy(permission);
+		if (config) config.permission_policy = policy;
+		else if (builtinSettings.default_enabled !== undefined) {
+			toolConfigs.set(key, { name: BUILTIN_WIRE_NAMES.get(key) ?? name, permission_policy: policy });
+		}
+	}
+	body.tools = [
+		{
+			type: "builtin_toolkit",
+			default_config: {
+				enabled: decl.tools?.default_enabled ?? decl.tools === undefined,
+				...(decl.tools?.default_permission
+					? { permission_policy: toPermissionPolicy(decl.tools.default_permission) }
+					: {}),
+			},
+			configs: [...toolConfigs.values()],
+		},
+	];
 
 	// MCP servers + MCP toolkit tool entries
 	if (decl.mcp_servers?.length) {
