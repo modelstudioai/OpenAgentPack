@@ -319,7 +319,10 @@ export interface SessionGithubRepoResourceDecl extends Omit<DeploymentGithubRepo
 	authorization_token: string;
 }
 
-export type SessionResourceDecl = SessionGithubRepoResourceDecl | SessionMemoryStoreResourceDecl;
+export type SessionResourceDecl =
+	| SessionGithubRepoResourceDecl
+	| SessionMemoryStoreResourceDecl
+	| SessionMemoryLibraryResourceDecl;
 
 export interface SessionMemoryStoreResourceDecl {
 	type: "memory_store";
@@ -327,6 +330,18 @@ export interface SessionMemoryStoreResourceDecl {
 	memory_store: string;
 	access?: "read_write" | "read_only";
 	instructions?: string;
+}
+
+/** An existing AgentStudio Memory library selected for a Bailian Session. */
+export interface SessionMemoryLibraryResourceDecl {
+	type: "memory_library";
+	/** Remote library ID. This resource does not use project State. */
+	memory_store_id: string;
+	entity_id: string;
+	access?: "read_write" | "read_only";
+	description?: string;
+	project_ids?: string[];
+	profile_schema?: string;
 }
 
 export interface DeploymentFileResource {

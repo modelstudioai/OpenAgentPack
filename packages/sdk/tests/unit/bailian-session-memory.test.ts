@@ -1,14 +1,25 @@
 import { describe, expect, test } from "bun:test";
 import { collectConfigReferences, validateProjectConfig } from "../../src/internal/core/validate-config.ts";
 import { buildDependencyGraph } from "../../src/internal/graph/dependency.ts";
+import { resolveProjectConfigFromObject } from "../../src/internal/parser/resolve-project-config.ts";
 import { projectConfigSchema } from "../../src/internal/parser/schema.ts";
 import { toSessionInfo } from "../../src/internal/providers/bailian/adapter.ts";
 import { mapSession } from "../../src/internal/providers/bailian/mapper.ts";
 import { buildSessionBindings, parseSessionResources } from "../../src/internal/session/session-manager.ts";
 import { InMemoryStateManager } from "../../src/internal/state/in-memory-state-manager.ts";
-import type { ProjectConfig, SessionResourceDecl } from "../../src/internal/types/config.ts";
+import type {
+	ProjectConfig,
+	SessionMemoryLibraryResourceDecl,
+	SessionResourceDecl,
+} from "../../src/internal/types/config.ts";
 import type { ManagedSessionBindings } from "../../src/internal/types/session.ts";
 import "../../src/internal/providers/all.ts";
+
+const library = {
+	type: "memory_library",
+	memory_store_id: "library_existing",
+	entity_id: "customer_001",
+} satisfies SessionMemoryLibraryResourceDecl;
 
 function fixture() {
 	const config: ProjectConfig = {
@@ -170,6 +181,145 @@ describe("Bailian Session Memory resources", () => {
 		});
 		expect(session.memory_store_ids).toEqual(["memstore_notes"]);
 		expect(session.resources).toEqual(resources);
+	});
+});
+
+describe("Bailian Session memory libraries", () => {
+	test("resolves the configured entity and sends selected rules without a local Memory Store", async () => {
+		const { config, state } = fixture();
+		const agent = config.agents!.assistant!;
+		delete config.memory_stores;
+		delete agent.memory_stores;
+		agent.resources = [
+			{
+				...library,
+				entity_id: `\${OPENAGENTPACK_TEST_MEMORY_ENTITY_ID}`,
+				access: "read_only",
+				description: " Use the customer's preferences. ",
+				project_ids: ["fact_rule", "skill_rule"],
+				profile_schema: "customer_profile",
+			},
+		];
+		const loaded = await resolveProjectConfigFromObject(config, {
+			projectName: "memory-library",
+			resolveEnv: true,
+			environment: { OPENAGENTPACK_TEST_MEMORY_ENTITY_ID: " customer_configured " },
+		});
+		expect(validateProjectConfig(loaded.config)).toEqual([]);
+		const graph = buildDependencyGraph(loaded.config, ["bailian"]);
+		expect([...(graph.edges.get("bailian.agent.assistant") ?? [])]).toEqual(["bailian.environment.dev"]);
+
+		const bindings = buildSessionBindings("assistant", loaded.config, "bailian", state) as ManagedSessionBindings;
+		expect(bindings.memory_store_ids).toEqual([]);
+		expect(mapSession(bindings)).toEqual({
+			agent: "agent_assistant",
+			environment_id: "env_dev",
+			resources: [
+				{
+					type: "memory_store",
+					provider: "agentstudio_memory",
+					memory_store_id: library.memory_store_id,
+					entity_id: "customer_configured",
+					access: "read_only",
+					description: "Use the customer's preferences.",
+					project_ids: ["fact_rule", "skill_rule"],
+					profile_schema: "customer_profile",
+				},
+			],
+		});
+	});
+
+	test("an explicit library replaces library and builtin defaults for one Session", () => {
+		const { config, state } = fixture();
+		const agent = config.agents!.assistant!;
+		agent.resources = [{ type: "memory_store", memory_store: "facts" }];
+		const options = { resources: [{ ...library, entity_id: "customer_override" }] };
+		const expected = [
+			{
+				type: "memory_store",
+				provider: "agentstudio_memory",
+				memory_store_id: library.memory_store_id,
+				entity_id: "customer_override",
+				access: "read_write",
+			},
+		];
+		const request = () =>
+			mapSession(buildSessionBindings("assistant", config, "bailian", state, options) as ManagedSessionBindings);
+		expect(request()).toMatchObject({ resources: expected });
+		expect(agent.memory_stores).toEqual(["notes"]);
+		expect(agent.resources).toEqual([{ type: "memory_store", memory_store: "facts" }]);
+
+		delete agent.memory_stores;
+		agent.resources = [{ ...library, project_ids: ["default_fact_rule"], profile_schema: "default_profile" }];
+		expect(request()).toMatchObject({ resources: expected });
+	});
+
+	test("builtin shorthand can override a library default", () => {
+		const { config, state } = fixture();
+		delete config.agents!.assistant!.memory_stores;
+		config.agents!.assistant!.resources = [library];
+		const bindings = buildSessionBindings("assistant", config, "bailian", state, {
+			memoryStores: ["notes"],
+		}) as ManagedSessionBindings;
+		expect(mapSession(bindings)).toMatchObject({
+			resources: [{ type: "memory_store", memory_store_id: "memstore_notes", access: "read_write" }],
+		});
+		expect(config.agents!.assistant!.resources).toEqual([library]);
+	});
+
+	test.each([
+		{ field: "memory_store_id", value: { ...library, memory_store_id: "" } },
+		{ field: "entity_id", value: { ...library, entity_id: "   " } },
+		{ field: "project_ids", value: { ...library, project_ids: ["one", "two", "three", "four", "five", "six"] } },
+		{ field: "provider", value: { ...library, provider: "agentstudio_memory" } },
+	])("rejects invalid library input for $field", ({ field, value }) => {
+		expect(() => parseSessionResources([value])).toThrow(new RegExp(field));
+	});
+
+	test("rejects mixed types both in the resource list and alongside builtin shorthand", () => {
+		expect(() => parseSessionResources([library, { type: "memory_store", memory_store: "notes" }])).toThrow(
+			/cannot combine/,
+		);
+		expect(() => parseSessionResources([library], { memoryStores: ["notes"] })).toThrow(/cannot combine/);
+		const { config, state } = fixture();
+		config.agents!.assistant!.resources = [library];
+		expect(projectConfigSchema.safeParse(config).success).toBe(false);
+		expect(() => buildSessionBindings("assistant", config, "bailian", state)).toThrow(/cannot combine/);
+	});
+
+	test("retains separate entities in one library and enforces uniqueness and the mount limit", () => {
+		const { config, state } = fixture();
+		const libraries = Array.from({ length: 8 }, (_, index) => ({ ...library, entity_id: `customer_${index}` }));
+		const bindings = buildSessionBindings("assistant", config, "bailian", state, {
+			resources: libraries,
+		}) as ManagedSessionBindings;
+		expect(mapSession(bindings)).toMatchObject({
+			resources: libraries.map((entry) => ({
+				type: "memory_store",
+				provider: "agentstudio_memory",
+				memory_store_id: entry.memory_store_id,
+				entity_id: entry.entity_id,
+			})),
+		});
+		expect(() => parseSessionResources([library, { ...library, entity_id: ` ${library.entity_id} ` }])).toThrow(
+			/same memory library and entity twice/,
+		);
+		expect(() => parseSessionResources([...libraries, library])).toThrow(/at most 8/);
+	});
+
+	test("rejects libraries outside Bailian managed Sessions", () => {
+		const { config, state } = fixture();
+		delete config.agents!.assistant!.memory_stores;
+		config.agents!.assistant!.resources = [library];
+		expect(() => buildSessionBindings("assistant", config, "qoder", state)).toThrow(
+			/does not support Session resource type 'memory_library'/,
+		);
+		config.deployments = {
+			scheduled: { agent: "assistant", initial_events: [{ type: "user.message", content: "go" }] },
+		};
+		expect(validateProjectConfig(config)).toEqual(
+			expect.arrayContaining([expect.objectContaining({ code: "bailian.deployment.memory_store.unsupported" })]),
+		);
 	});
 });
 

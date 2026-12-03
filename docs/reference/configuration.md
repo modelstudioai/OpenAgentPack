@@ -485,7 +485,7 @@ Qoder Self and Advisors, explicit member versions, external Forward Templates, a
 
 ### Session resources
 
-Bailian managed Sessions support Memory Store resources. Both forms below
+Bailian managed Sessions support builtin Memory Stores. Both forms below
 reference top-level `memory_stores` by their logical YAML key:
 
 ```yaml
@@ -508,6 +508,34 @@ same provider. `instructions` is limited to 4096 characters. The server chooses
 the mount path; do not declare `mount_path` on a Memory resource. The SDK sends
 `resources[].memory_store_id`, `access`, and optional `instructions`, and preserves
 server-returned resources and mount paths in Session details.
+
+For an existing Bailian AgentStudio Memory library, declare a `memory_library`
+Session resource:
+
+```yaml
+agents:
+  assistant:
+    resources:
+      - type: memory_library
+        memory_store_id: library_example
+        entity_id: "${MEMORY_ENTITY_ID}"
+        access: read_only
+        description: Recall this customer's confirmed preferences.
+        project_ids: [fact_rule_id, skill_rule_id]
+        profile_schema: profile_template_id
+```
+
+`memory_store_id` and `entity_id` are required. Access defaults to `read_write`.
+`description`, up to five fact or skill rule IDs in `project_ids`, and one
+profile template ID in `profile_schema` are optional. Omitting rules uses the
+service defaults. Omitting the template leaves profile extraction disabled.
+The SDK sends the library ID directly with `provider: agentstudio_memory` in
+the Session API's `memory_store` resource.
+
+A Session accepts up to eight memory bindings of a single type. Set either
+builtin Memory Stores or Memory libraries in the Agent's configuration. Explicit
+Session resources replace the Agent's `resources`, and an explicit selection
+of the other memory type also overrides inherited memory for that Session.
 
 Qoder and Claude managed Sessions support a provider-neutral GitHub repository resource:
 

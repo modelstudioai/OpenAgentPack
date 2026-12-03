@@ -76,6 +76,7 @@ export type {
 	MemoryStoreDecl,
 	ProjectConfig,
 	ResolvedProjectConfig,
+	SessionMemoryLibraryResourceDecl,
 	SessionMemoryStoreResourceDecl,
 	SessionResourceDecl,
 	SkillDecl,

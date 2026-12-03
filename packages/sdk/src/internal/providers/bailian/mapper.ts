@@ -474,6 +474,19 @@ export function mapSession(bindings: ManagedSessionBindings): unknown {
 		memoryResources.set(storeId, { type: "memory_store", memory_store_id: storeId, access: "read_write" });
 	}
 	for (const resource of bindings.resources ?? []) {
+		if (resource.type === "memory_library") {
+			resources.push({
+				type: "memory_store",
+				provider: "agentstudio_memory",
+				memory_store_id: resource.memory_store_id,
+				entity_id: resource.entity_id,
+				access: resource.access ?? "read_write",
+				...(resource.description ? { description: resource.description } : {}),
+				...(resource.project_ids !== undefined ? { project_ids: resource.project_ids } : {}),
+				...(resource.profile_schema !== undefined ? { profile_schema: resource.profile_schema } : {}),
+			});
+			continue;
+		}
 		if (resource.type !== "memory_store") continue;
 		memoryResources.set(resource.memory_store_id, {
 			type: "memory_store",

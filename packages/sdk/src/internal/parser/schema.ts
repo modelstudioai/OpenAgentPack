@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { canonicalToolName } from "../utils/tool-permissions.ts";
-import { KNOWLEDGE_SEARCH_TOOL } from "../validation/bailian.ts";
+import {
+	BAILIAN_MEMORY_SOURCE_CONFLICT,
+	getBailianMemoryLibraryIssue,
+	KNOWLEDGE_SEARCH_TOOL,
+} from "../validation/bailian.ts";
 
 const networkingSchema = z.object({
 	type: z.enum(["unrestricted", "limited"]),
@@ -323,12 +327,28 @@ const sessionMemoryStoreResourceSchema = z
 	})
 	.strict();
 
+const sessionMemoryLibraryResourceSchema = z
+	.object({
+		type: z.literal("memory_library"),
+		memory_store_id: z.string().trim().min(1),
+		entity_id: z.string().trim().min(1),
+		access: z.enum(["read_write", "read_only"]).optional(),
+		description: z.string().trim().optional(),
+		project_ids: z.array(z.string().trim().min(1)).max(5).optional(),
+		profile_schema: z.string().trim().min(1).optional(),
+	})
+	.strict();
+
 const sessionResourceSchema = z.discriminatedUnion("type", [
 	sessionGithubRepoResourceSchema,
 	sessionMemoryStoreResourceSchema,
+	sessionMemoryLibraryResourceSchema,
 ]);
 
-export const sessionResourcesSchema = z.array(sessionResourceSchema);
+export const sessionResourcesSchema = z.array(sessionResourceSchema).superRefine((resources, context) => {
+	const issue = getBailianMemoryLibraryIssue(resources);
+	if (issue) context.addIssue({ code: "custom", message: issue });
+});
 
 const agentSchema = z
 	.object({
@@ -360,7 +380,12 @@ const agentSchema = z
 		managed_tool_config: managedToolConfigSchema.optional(),
 		delivery: z.record(z.string(), agentDeliverySchema).optional(),
 	})
-	.superRefine(validateAgentTools);
+	.superRefine(validateAgentTools)
+	.superRefine((agent, context) => {
+		if (agent.memory_stores?.length && agent.resources?.some((resource) => resource.type === "memory_library")) {
+			context.addIssue({ code: "custom", path: ["resources"], message: BAILIAN_MEMORY_SOURCE_CONFLICT });
+		}
+	});
 
 const channelSchema = z.object({
 	provider: z.string().optional(),

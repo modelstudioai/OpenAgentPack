@@ -7,6 +7,7 @@ import type { IStateManager } from "../state/state-manager.ts";
 import type { AgentDecl, ProjectConfig, SessionResourceDecl } from "../types/config.ts";
 import type { SessionBindings, SessionMemoryStoreResource, SessionResource } from "../types/session.ts";
 import { resolveSandboxMountPath } from "../utils/sandbox-mount.ts";
+import { BAILIAN_MEMORY_SOURCE_CONFLICT, MAX_BAILIAN_SESSION_MEMORY_RESOURCES } from "../validation/bailian.ts";
 
 export interface SessionCreateOptions {
 	/** Explicit provider Identity id. Overrides the declared defaults.identity reference. */
@@ -44,11 +45,17 @@ export interface SessionCreateOptions {
 }
 
 /** Validate user-provided Session resources without loading a project or credentials. */
-export function parseSessionResources(input: unknown): SessionResourceDecl[] {
+export function parseSessionResources(
+	input: unknown,
+	{ memoryStores }: Pick<SessionCreateOptions, "memoryStores"> = {},
+): SessionResourceDecl[] {
 	const parsed = sessionResourcesSchema.safeParse(input);
 	if (!parsed.success) {
 		const details = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ");
 		throw new UserError(`Invalid Session resources / 会话资源配置无效: ${details}`);
+	}
+	if (memoryStores?.length && parsed.data.some((resource) => resource.type === "memory_library")) {
+		throw new UserError(BAILIAN_MEMORY_SOURCE_CONFLICT);
 	}
 	return parsed.data;
 }
@@ -84,11 +91,23 @@ export function buildSessionBindings(
 		const available = Object.keys(config.agents ?? {}).join(", ");
 		throw new UserError(`Agent '${agentName}' not found in config. Available agents: ${available || "(none)"}`);
 	}
-	const sessionResources = options.resources ?? agent.resources;
-	if (sessionResources) {
+	// Explicitly selecting a memory provider overrides defaults from the other provider.
+	const declaredResources =
+		options.resources ??
+		(options.memoryStores?.length
+			? agent.resources?.filter((resource) => resource.type !== "memory_library")
+			: agent.resources);
+	const memoryStores =
+		options.memoryStores ??
+		(options.resources?.some((resource) => resource.type === "memory_library") ? [] : (agent.memory_stores ?? []));
+	const sessionResources = declaredResources && [
 		// Keep the existing Git runtime contract, including scp-like SSH remotes.
-		parseSessionResources(sessionResources.filter((resource) => resource.type === "memory_store"));
-	}
+		...declaredResources.filter((resource) => resource.type === "github_repository"),
+		...parseSessionResources(
+			declaredResources.filter((resource) => resource.type !== "github_repository"),
+			{ memoryStores },
+		),
+	];
 	const sessionFiles = resolveSessionFiles(agentName, agent, provider, state, options.files ?? []);
 	// Agent defaults remain Qoder-only; Bailian variables must be supplied for this Session.
 	if (options.environmentVariables === undefined && agent.environment_variables !== undefined && provider !== "qoder") {
@@ -171,13 +190,7 @@ export function buildSessionBindings(
 		}
 	}
 
-	const memoryBindings = resolveSessionMemoryStores(
-		config,
-		provider,
-		state,
-		options.memoryStores ?? agent.memory_stores ?? [],
-		sessionResources,
-	);
+	const memoryBindings = resolveSessionMemoryStores(config, provider, state, memoryStores, sessionResources);
 
 	return {
 		agent_id: agentId,
@@ -256,11 +269,11 @@ function resolveSessionMemoryStores(
 			...(resource.instructions !== undefined ? { instructions: resource.instructions } : {}),
 		});
 	}
-	if (mounts.size > 8) {
+	if (mounts.size > MAX_BAILIAN_SESSION_MEMORY_RESOURCES) {
 		throw new UserError("A Bailian Session can mount at most 8 Memory Stores / 百炼会话最多挂载 8 个记忆库。");
 	}
 	const resolvedResources: SessionResource[] = [
-		...(declaredResources?.filter((resource) => resource.type === "github_repository") ?? []),
+		...(declaredResources?.filter((resource) => resource.type !== "memory_store") ?? []),
 		...mounts.values(),
 	];
 	return {

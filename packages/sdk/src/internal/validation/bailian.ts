@@ -1,8 +1,32 @@
 import type { DiagnosticCollector } from "../diagnostics/diagnostics.ts";
-import type { AgentDecl, AgentToolsDecl, ProjectConfig } from "../types/config.ts";
+import type { AgentDecl, AgentToolsDecl, ProjectConfig, SessionResourceDecl } from "../types/config.ts";
 import { canonicalToolName, resolveBuiltinTools } from "../utils/tool-permissions.ts";
 
 export const KNOWLEDGE_SEARCH_TOOL = "search_knowledgebases";
+export const MAX_BAILIAN_SESSION_MEMORY_RESOURCES = 8;
+export const BAILIAN_MEMORY_SOURCE_CONFLICT =
+	"A Session cannot combine memory_library and builtin memory_store resources. / 同一会话不能同时挂载百炼记忆库和内置记忆。";
+
+export function getBailianMemoryLibraryIssue(
+	resources: readonly SessionResourceDecl[] | undefined,
+	hasBuiltinStores = false,
+): string | undefined {
+	const libraries = resources?.filter((resource) => resource.type === "memory_library") ?? [];
+	if (!libraries.length) return undefined;
+	if (hasBuiltinStores || resources?.some((resource) => resource.type === "memory_store")) {
+		return BAILIAN_MEMORY_SOURCE_CONFLICT;
+	}
+	if (libraries.length > MAX_BAILIAN_SESSION_MEMORY_RESOURCES) {
+		return "A Bailian Session can mount at most 8 memory libraries. / 百炼会话最多挂载 8 个记忆库。";
+	}
+	const bindings = new Set(
+		libraries.map((resource) => JSON.stringify([resource.memory_store_id.trim(), resource.entity_id.trim()])),
+	);
+	if (bindings.size !== libraries.length) {
+		return "A Session cannot mount the same memory library and entity twice. / 会话中不能重复绑定同一记忆库和实体。";
+	}
+	return undefined;
+}
 
 function isKnowledgeSearchTool(name: string): boolean {
 	return canonicalToolName(name) === canonicalToolName(KNOWLEDGE_SEARCH_TOOL);
