@@ -8,7 +8,7 @@ export function directoryProjectScaffold(): Record<string, string> {
 		"project.json": json({ version: "1" }),
 		[`${agentRoot}/agent.json`]: json({
 			name: "Assistant",
-			model: "qwen3.7-max",
+			model: "performance",
 		}),
 		[`${agentRoot}/instructions.md`]: "You are a helpful assistant.\n",
 		[`${agentRoot}/skills/${RESOURCE_EXAMPLES_DIRECTORY}/example-skill/skill.json`]: json({
