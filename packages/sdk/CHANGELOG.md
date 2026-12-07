@@ -1,5 +1,16 @@
 # @openagentpack/sdk
 
+## 0.12.0
+
+### Minor Changes
+
+- a2a0da9: Support binding a Bailian Agent to a knowledge retrieval service with `knowledge_application_id` in agents.yaml or `knowledgeApplicationId` in the SDK agent builder. Agent updates, exports and drift detection include the binding.
+- 8d6fa4b: Support attaching existing Bailian AgentStudio Memory libraries to managed Sessions using the `memory_library` resource type. Configure defaults in `agents.yaml` or pass a library ID and entity ID when creating a Session.
+
+### Patch Changes
+
+- Use `performance` as the default model in newly scaffolded directory projects.
+
 ## 0.11.0
 
 ### Minor Changes

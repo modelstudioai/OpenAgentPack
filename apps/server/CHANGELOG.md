@@ -1,5 +1,14 @@
 # @openagentpack/server
 
+## 0.0.18
+
+### Patch Changes
+
+- Updated dependencies [a2a0da9]
+- Updated dependencies [8d6fa4b]
+- Updated dependencies
+  - @openagentpack/sdk@0.12.0
+
 ## 0.0.17
 
 ### Patch Changes

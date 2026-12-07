@@ -1,5 +1,14 @@
 # @openagentpack/cli
 
+## 0.12.0
+
+### Patch Changes
+
+- Updated dependencies [a2a0da9]
+- Updated dependencies [8d6fa4b]
+- Updated dependencies
+  - @openagentpack/sdk@0.12.0
+
 ## 0.11.0
 
 ### Patch Changes

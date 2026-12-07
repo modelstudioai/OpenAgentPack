@@ -15,7 +15,7 @@ void i18n.use(initReactI18next).init({
 	fallbackLng: "en-US",
 	supportedLngs: ["en-US", "zh-CN"],
 	interpolation: { escapeValue: false },
-	initImmediate: false,
+	initAsync: false,
 });
 
 function persistLanguage(language: string): void {
