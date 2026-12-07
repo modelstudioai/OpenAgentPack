@@ -47,6 +47,8 @@ export class StateManager implements IStateManager {
 				content_hash: ((r.content_hash ?? r.desired_hash) as string) ?? "",
 				desired_hash: ((r.desired_hash ?? r.content_hash) as string) ?? "",
 				desired_comparable_hash: r.desired_comparable_hash as string | undefined,
+				desired_comparable_version:
+					typeof r.desired_comparable_version === "number" ? r.desired_comparable_version : undefined,
 				desired_readiness_baseline: r.desired_readiness_baseline as ResourceState["desired_readiness_baseline"],
 				remote_hash: r.remote_hash as string | undefined,
 				remote_snapshot: r.remote_snapshot,

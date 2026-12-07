@@ -274,12 +274,17 @@ export function agentToDecl(
 	}
 	const mcpToolkits = tools
 		?.filter((tool) => tool.type === "mcp_toolkit")
-		.map((tool) => ({
-			type: tool.type,
-			mcp_server_name: tool.mcp_server_name,
-			default_config: tool.default_config,
-			configs: tool.configs,
-		}));
+		.map((tool) => {
+			const defaultConfig = tool.default_config as { enabled?: boolean } | undefined;
+			const configs = tool.configs as Array<{ enabled?: boolean } & Record<string, unknown>> | undefined;
+			return {
+				type: tool.type,
+				mcp_server_name: tool.mcp_server_name,
+				default_config: tool.default_config,
+				// The API inherits enablement for approval-only overrides; YAML defaults an omitted enabled to true.
+				configs: configs?.map((config) => ({ ...config, enabled: config.enabled ?? defaultConfig?.enabled ?? false })),
+			};
+		});
 
 	// Reverse-map skills (Bailian uses "customer" for custom type)
 	let skillDecls: Array<Record<string, unknown>> | undefined;

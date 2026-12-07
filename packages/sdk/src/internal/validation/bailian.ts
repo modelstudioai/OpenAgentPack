@@ -25,6 +25,12 @@ export function getBailianMemoryLibraryIssue(
 	if (bindings.size !== libraries.length) {
 		return "A Session cannot mount the same memory library and entity twice. / 会话中不能重复绑定同一记忆库和实体。";
 	}
+	for (const library of libraries) {
+		const ruleIds = library.project_ids ?? [];
+		if (new Set(ruleIds.map((ruleId) => ruleId.trim())).size !== ruleIds.length) {
+			return "A memory library mount cannot contain duplicate project_ids. / 百炼记忆库挂载的记忆规则 ID 不能重复。";
+		}
+	}
 	return undefined;
 }
 

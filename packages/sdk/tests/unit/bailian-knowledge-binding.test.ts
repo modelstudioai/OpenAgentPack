@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import {
 	buildAgentDecl,
+	LocalFileStateBackend,
 	planProjectWithStateBackend,
 	resolveProjectConfig,
 	resolveProjectConfigFromObject,
@@ -9,9 +12,12 @@ import {
 	syncProjectResourcesWithStateBackend,
 	validateProjectConfig,
 } from "../../src/index.ts";
+import { computeResourceHash } from "../../src/internal/planner/hasher.ts";
 import { BailianAdapter } from "../../src/internal/providers/bailian/adapter.ts";
 import { InMemoryStateBackend } from "../../src/internal/state/in-memory-state-backend.ts";
 import type { AgentDecl } from "../../src/internal/types/config.ts";
+import type { ResourceAddress } from "../../src/internal/types/state.ts";
+import { contentHash } from "../../src/internal/utils/hash.ts";
 
 const baseUrl = "https://fixture.invalid/api/v1/agentstudio";
 const retrieval = "search_knowledgebases";
@@ -292,6 +298,81 @@ describe("Bailian Agent knowledge retrieval binding", () => {
 		expect(await comparable()).not.toEqual(desired);
 	});
 
+	test("upgrades an unchanged 0.11 State baseline while still detecting real tool drift", async () => {
+		const address = { type: "agent", name: "assistant", provider: "bailian" } satisfies ResourceAddress;
+		const { config } = await resolveProjectConfigFromObject(
+			{
+				version: "1",
+				providers: { bailian: { api_key: "fixture", base_url: baseUrl } },
+				agents: { assistant: { model, instructions } },
+			},
+			{ projectName: "legacy-toolkit-state" },
+		);
+		const legacySnapshot = { name: address.name, model, instructions, tools: { builtin: ["read"] } };
+		const legacyHash = contentHash(legacySnapshot);
+		const desiredHash = await computeResourceHash(address, config);
+		const toolkit = {
+			type: "builtin_toolkit",
+			default_config: { enabled: true },
+			configs: [{ name: "read", enabled: true, permission_policy: { type: "always_allow" } }],
+		};
+		setDefaultFetch(async (input, init) => {
+			expect(new Request(input, init).method).toBe("GET");
+			return Response.json({
+				id: "agent_fixture",
+				name: address.name,
+				model: { id: model },
+				system: instructions,
+				tools: [toolkit],
+			});
+		});
+
+		const directory = await mkdtemp(join(tmpdir(), "openagentpack-legacy-toolkit-"));
+		try {
+			const statePath = join(directory, "state.json");
+			await Bun.write(
+				statePath,
+				JSON.stringify({
+					resources: [
+						{
+							address,
+							remote_id: "agent_fixture",
+							content_hash: desiredHash,
+							desired_hash: desiredHash,
+							desired_comparable_hash: legacyHash,
+							remote_hash: legacyHash,
+							remote_snapshot: legacySnapshot,
+							drift_status: "in_sync",
+						},
+					],
+				}),
+			);
+			const runtime = {
+				config,
+				projectName: "legacy-toolkit-state",
+				stateBackend: new LocalFileStateBackend({ statePath }),
+				stateScope: { projectId: "legacy-toolkit-state" },
+			};
+			const refresh = async () => (await syncProjectResourcesWithStateBackend(runtime, { refreshOnly: true })).planned;
+
+			toolkit.configs[0]!.permission_policy.type = "always_ask";
+			expect((await refresh()).plan.actions).toMatchObject([{ action: "update", driftKind: "remote" }]);
+			expect((await Bun.file(statePath).json()).resources[0].desired_comparable_hash).toBe(legacyHash);
+
+			toolkit.configs[0]!.permission_policy.type = "always_allow";
+			expect((await refresh()).plan.actions).toMatchObject([{ action: "no-op" }]);
+			expect((await Bun.file(statePath).json()).resources[0].desired_comparable_hash).not.toBe(legacyHash);
+
+			// This change still has the same hash under the old comparator.
+			toolkit.default_config.enabled = false;
+			expect((await refresh()).plan.actions).toMatchObject([
+				{ action: "update", driftKind: "remote", changedPaths: ["tools.default_enabled"] },
+			]);
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+
 	test("rejects bindings on other providers", () => {
 		for (const provider of ["claude", "qoder", "ark"]) {
 			const diagnostics = validateProjectConfig({
@@ -327,8 +408,11 @@ describe("Bailian Agent knowledge retrieval binding", () => {
 		const mcp = {
 			type: "mcp_toolkit",
 			mcp_server_name: "WebSearch",
-			default_config: { enabled: true },
-			configs: [{ name: "lookup", enabled: false }],
+			default_config: { enabled: false, permission_policy: { type: "always_ask" } },
+			configs: [
+				{ name: "lookup", enabled: true, permission_policy: { type: "always_allow" } },
+				{ name: "preview", permission_policy: { type: "always_ask" } },
+			],
 		};
 		const remote = {
 			id: "agent_fixture",
@@ -360,7 +444,10 @@ describe("Bailian Agent knowledge retrieval binding", () => {
 		await provider.createAgent("assistant", agent, { skill_ids: [] });
 		expect(writes).toHaveLength(1);
 		expect(writes[0]?.mcp_servers).toEqual(remote.mcp_servers);
-		expect(writes[0]?.tools).toEqual([{ ...builtin, configs: expect.arrayContaining(builtin.configs) }, mcp]);
+		expect(writes[0]?.tools).toEqual([
+			{ ...builtin, configs: expect.arrayContaining(builtin.configs) },
+			{ ...mcp, configs: [mcp.configs[0], { ...mcp.configs[1], enabled: false }] },
+		]);
 		const wireTools = writes[0]!.tools as Array<{ configs: unknown[] }>;
 		expect(wireTools[0]?.configs).toHaveLength(builtin.configs.length);
 		const desired = provider.normalizeDesiredResource("agent", "assistant", agent);

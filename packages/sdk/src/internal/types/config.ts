@@ -266,12 +266,17 @@ export interface AgentToolsDecl {
 	permissions?: Record<string, "allow" | "ask">;
 }
 
+interface AgentMcpToolSettings {
+	enabled: boolean;
+	permission_policy?: { type: "always_allow" | "always_ask" };
+}
+
 export interface AgentMcpToolkitDecl {
 	type: "mcp_toolkit";
 	mcp_server_name: string;
-	default_config?: { enabled: boolean };
+	default_config?: AgentMcpToolSettings;
 	/** Per-tool overrides; omitted or empty uses default_config for every tool. */
-	configs?: Array<{ name: string; enabled: boolean }>;
+	configs?: Array<AgentMcpToolSettings & { name: string }>;
 }
 
 export interface McpServerDecl {

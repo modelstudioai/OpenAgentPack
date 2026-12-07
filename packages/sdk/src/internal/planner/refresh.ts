@@ -90,11 +90,20 @@ export async function refreshState(
 						)
 					: null;
 				const desiredComparableHash = desiredComparable === null ? undefined : contentHash(desiredComparable);
-				// Resources created before full drift support have no comparable baseline.
-				// Adopt the first complete remote snapshot so subsequent refreshes can
-				// detect out-of-band changes without reporting a false migration drift.
-				const baselineHash = res.desired_comparable_hash ?? desiredComparableHash ?? remoteHash;
-				const driftStatus = baselineHash && remoteHash !== baselineHash ? "drifted" : "in_sync";
+				const savedBaseline = res.desired_comparable_hash;
+				// Upgrade a legacy baseline only when the current resource still matches its old hash.
+				const legacyBaselineMatches =
+					savedBaseline !== undefined &&
+					res.desired_comparable_version === undefined &&
+					savedBaseline === remote.legacyComparableHash;
+				const baselineHash = legacyBaselineMatches
+					? remoteHash
+					: (savedBaseline ?? desiredComparableHash ?? remoteHash);
+				const driftStatus = remoteHash !== baselineHash ? "drifted" : "in_sync";
+				const comparableVersion =
+					savedBaseline === undefined || driftStatus === "in_sync"
+						? provider.getComparableVersion?.(res.address.type)
+						: res.desired_comparable_version;
 				const comparisonBaseline = res.remote_snapshot ?? desiredComparable;
 				const driftPaths =
 					driftStatus === "drifted" && comparisonBaseline != null
@@ -107,6 +116,7 @@ export async function refreshState(
 					remote_id: remote.id,
 					desired_hash: res.desired_hash ?? res.content_hash,
 					desired_comparable_hash: baselineHash,
+					desired_comparable_version: comparableVersion,
 					remote_hash: remoteHash,
 					remote_snapshot: remote.snapshot ?? remote.comparable,
 					drift_paths: driftPaths,

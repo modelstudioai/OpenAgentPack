@@ -475,7 +475,7 @@ export function mapAgent(
 				tools.push({
 					type: "mcp_toolset",
 					mcp_server_name: s.name,
-					configs: mcpTool.configs,
+					configs: mcpTool.configs?.map(({ name, enabled }) => ({ name, enabled })),
 				});
 			}
 		}
@@ -564,7 +564,7 @@ export function mapForwardTemplate(
 				tools.push({
 					type: "mcp_toolset",
 					mcp_server_name: server.name,
-					configs: toolkit.configs,
+					configs: toolkit.configs?.map(({ name, enabled }) => ({ name, enabled })),
 				});
 			}
 		}

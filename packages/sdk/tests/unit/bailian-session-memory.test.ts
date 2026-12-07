@@ -276,6 +276,24 @@ describe("Bailian Session memory libraries", () => {
 		expect(() => parseSessionResources([value])).toThrow(new RegExp(field));
 	});
 
+	test("rejects duplicate rule IDs after trimming in Session overrides and Agent defaults", () => {
+		const resource = { ...library, project_ids: ["fact_rule", " fact_rule "] };
+		expect(() => parseSessionResources([resource])).toThrow(/duplicate.*project_ids/);
+
+		const { config, state } = fixture();
+		const agent = config.agents!.assistant!;
+		delete agent.memory_stores;
+		agent.resources = [resource];
+		expect(projectConfigSchema.safeParse(config).success).toBe(false);
+		expect(validateProjectConfig(config)).toContainEqual(
+			expect.objectContaining({
+				code: "bailian.agent.memory_library.invalid",
+				message: expect.stringMatching(/duplicate.*project_ids/),
+			}),
+		);
+		expect(() => buildSessionBindings("assistant", config, "bailian", state)).toThrow(/duplicate.*project_ids/);
+	});
+
 	test("rejects mixed types both in the resource list and alongside builtin shorthand", () => {
 		expect(() => parseSessionResources([library, { type: "memory_store", memory_store: "notes" }])).toThrow(
 			/cannot combine/,

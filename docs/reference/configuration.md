@@ -526,7 +526,7 @@ agents:
 ```
 
 `memory_store_id` and `entity_id` are required. Access defaults to `read_write`.
-`description`, up to five fact or skill rule IDs in `project_ids`, and one
+`description`, up to five distinct fact or skill rule IDs in `project_ids`, and one
 profile template ID in `profile_schema` are optional. Omitting rules uses the
 service defaults. Omitting the template leaves profile extraction disabled.
 The SDK sends the library ID directly with `provider: agentstudio_memory` in
@@ -573,6 +573,10 @@ tools:
         - name: bailian_web_search
           enabled: true
 ```
+
+For Bailian, `default_config.permission_policy` and each tool override's
+`permission_policy` accept `{ type: always_ask }` or `{ type: always_allow }`.
+An omitted per-tool policy inherits the toolkit default.
 
 ## Deployment
 

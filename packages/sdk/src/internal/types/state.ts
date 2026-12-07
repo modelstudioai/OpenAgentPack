@@ -24,6 +24,8 @@ export interface ResourceState {
 	content_hash: string;
 	desired_hash?: string;
 	desired_comparable_hash?: string;
+	/** Provider comparison format used to compute desired_comparable_hash. */
+	desired_comparable_version?: number;
 	desired_readiness_baseline?: ResourceReadinessBaseline;
 	remote_hash?: string;
 	remote_snapshot?: unknown;

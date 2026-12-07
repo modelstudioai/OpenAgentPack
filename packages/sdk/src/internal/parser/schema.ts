@@ -161,19 +161,14 @@ const officialMcpServerSchema = z.object({
 
 const mcpServerSchema = z.union([urlMcpServerSchema, officialMcpServerSchema]);
 
-const toolEnabledSchema = z
-	.object({
-		name: z.string(),
-		enabled: z.boolean().optional(),
-	})
-	.transform((t) => ({
-		name: t.name,
-		enabled: t.enabled ?? true,
-	}));
-
 const toolDefaultConfigSchema = z.object({
 	enabled: z.boolean(),
+	permission_policy: z.object({ type: z.enum(["always_allow", "always_ask"]) }).optional(),
 });
+
+const toolEnabledSchema = toolDefaultConfigSchema
+	.extend({ name: z.string(), enabled: z.boolean().optional() })
+	.transform((tool) => ({ ...tool, enabled: tool.enabled ?? true }));
 
 const mcpToolkitSchema = z
 	.object({

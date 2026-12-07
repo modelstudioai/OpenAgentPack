@@ -97,7 +97,7 @@ import type {
 	WebhookTestResult,
 } from "../../types/webhook.ts";
 import { compactDeep, stripAgentsMetadata } from "../../utils/comparable.ts";
-import { sha256 } from "../../utils/hash.ts";
+import { contentHash, sha256 } from "../../utils/hash.ts";
 import { KNOWLEDGE_SEARCH_TOOL } from "../../validation/bailian.ts";
 import { isDeploymentEnvironmentVariableMap } from "../../validation/deployment-environment.ts";
 import { toRemoteResource } from "../base-client.ts";
@@ -292,6 +292,10 @@ export class BailianAdapter implements ProviderAdapter {
 		return "unsupported";
 	}
 
+	getComparableVersion(type: ResourceType): number | undefined {
+		return type === "agent" ? 2 : undefined;
+	}
+
 	async readComparableResource(
 		type: ResourceType,
 		id: string | null,
@@ -322,6 +326,14 @@ export class BailianAdapter implements ProviderAdapter {
 			version: raw.version as number | undefined,
 			comparable,
 			snapshot: comparable,
+			...(type === "agent"
+				? {
+						legacyComparableHash: contentHash({
+							...(comparable as Record<string, unknown>),
+							tools: normalizeLegacyBailianTools(raw.tools),
+						}),
+					}
+				: {}),
 		};
 	}
 
@@ -1553,33 +1565,67 @@ function bailianPermissionType(value: unknown): unknown {
 	return value && typeof value === "object" ? (value as Record<string, unknown>).type : value;
 }
 
-function normalizeBailianTools(value: unknown, explicitDefaults: boolean): unknown {
+interface ComparableBailianTool {
+	name: string;
+	enabled?: boolean;
+	permission_policy?: unknown;
+	params?: unknown;
+}
+
+function readBailianBuiltinToolkit(value: unknown) {
 	if (!Array.isArray(value)) return undefined;
 	const builtins = value.find(
 		(t) => t && typeof t === "object" && (t as Record<string, unknown>).type === "builtin_toolkit",
 	) as Record<string, unknown> | undefined;
-	if (!builtins) return undefined;
+	if (!Array.isArray(builtins?.configs)) return undefined;
+	return {
+		configs: (builtins.configs as Array<ComparableBailianTool | null>).filter(
+			(tool): tool is ComparableBailianTool => typeof tool?.name === "string",
+		),
+		defaults: builtins.default_config as { enabled?: boolean; permission_policy?: unknown } | undefined,
+	};
+}
 
-	const configs = builtins.configs;
-	if (!Array.isArray(configs)) return undefined;
-	const namedConfigs = configs.map((c) => c as Record<string, unknown>).filter((c) => typeof c.name === "string");
-	const defaults = builtins.default_config as { enabled?: boolean; permission_policy?: unknown } | undefined;
+function comparableBailianToolPermissions(tools: ComparableBailianTool[], inherited: unknown): Record<string, unknown> {
+	return Object.fromEntries(
+		tools.flatMap((tool) => {
+			const permission = bailianPermissionType(tool.permission_policy) ?? inherited;
+			return permission === "always_allow" ? [] : [[tool.name, permission] as const];
+		}),
+	);
+}
+
+/** Reproduce the 0.11 Agent tool hash so unchanged State can move to the current format. */
+function normalizeLegacyBailianTools(value: unknown): unknown {
+	const toolkit = readBailianBuiltinToolkit(value);
+	if (!toolkit) return undefined;
+	const enabled = toolkit.configs.filter((tool) => tool.enabled !== false);
+	if (!enabled.length) return undefined;
+	const inherited = bailianPermissionType(toolkit.defaults?.permission_policy) ?? "always_allow";
+	const permissions = comparableBailianToolPermissions(enabled, inherited);
+	return { builtin: enabled.map((tool) => tool.name), ...(Object.keys(permissions).length ? { permissions } : {}) };
+}
+
+function normalizeBailianTools(value: unknown, explicitDefaults: boolean): unknown {
+	const toolkit = readBailianBuiltinToolkit(value);
+	if (!toolkit) return undefined;
+	const { configs, defaults } = toolkit;
 	const defaultEnabled = defaults?.enabled !== false;
-	const binding = findKnowledgeBinding(namedConfigs, defaultEnabled);
+	const binding = findKnowledgeBinding(configs, defaultEnabled);
 	const knowledgeApplicationId = binding?.id;
-	const enabledConfigs = namedConfigs.filter((tool) => tool.enabled === true || tool === binding?.tool);
+	const enabledConfigs = configs.filter((tool) => tool.enabled === true || tool === binding?.tool);
 	const enabled = enabledConfigs
-		.map((tool) => tool.name as string)
+		.map((tool) => tool.name)
 		.filter((name) => !knowledgeApplicationId || name !== KNOWLEDGE_SEARCH_TOOL);
 	const inherited = bailianPermissionType(defaults?.permission_policy) ?? "always_allow";
 	const disabled = defaultEnabled
-		? namedConfigs
+		? configs
 				.filter((tool) => tool.enabled === false)
-				.map((tool) => tool.name as string)
+				.map((tool) => tool.name)
 				.sort()
 		: [];
 	const permissionOnly = Object.fromEntries(
-		namedConfigs
+		configs
 			.filter((tool) => tool.enabled === undefined && tool !== binding?.tool && tool.permission_policy)
 			.map((tool) => [tool.name, bailianPermissionType(tool.permission_policy)]),
 	);
@@ -1589,13 +1635,7 @@ function normalizeBailianTools(value: unknown, explicitDefaults: boolean): unkno
 		!!Object.keys(permissionOnly).length ||
 		!!disabled.length ||
 		(defaults?.enabled === true && (enabledConfigs.length > 0 || inherited !== "always_allow"));
-	const permissions = Object.fromEntries(
-		enabledConfigs.flatMap((tool) => {
-			const permission = bailianPermissionType(tool.permission_policy) ?? inherited;
-			// Keep legacy allow-only baselines stable while detecting effective approval changes.
-			return permission === "always_allow" ? [] : [[tool.name as string, permission] as const];
-		}),
-	);
+	const permissions = comparableBailianToolPermissions(enabledConfigs, inherited);
 
 	return enabledConfigs.length || compareDefaults
 		? {
