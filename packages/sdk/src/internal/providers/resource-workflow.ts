@@ -164,6 +164,7 @@ export interface DeploymentRunAdapter {
  */
 export interface DriftReadAdapter {
 	getDriftSupport?(type: ResourceType): DriftSupport;
+	getComparableVersion?(type: ResourceType): number | undefined;
 	readComparableResource?(
 		type: ResourceType,
 		id: string | null,

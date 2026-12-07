@@ -184,6 +184,8 @@ export interface AgentDecl {
 	tunnel?: string;
 	provider?: ProviderName;
 	tools?: AgentToolsDecl;
+	/** Published knowledge retrieval service bound to this Bailian Agent. */
+	knowledge_application_id?: string;
 	mcp_servers?: McpServerDecl[];
 	skills?: AgentSkillDecl[];
 	vault?: string;
@@ -254,18 +256,27 @@ export interface AgentSkillRefDecl {
 
 export interface AgentToolsDecl {
 	builtin: string[];
+	/** Bailian builtin_toolkit default; omitted tools and explicit builtin lists retain their existing defaults. */
+	default_enabled?: boolean;
+	/** Bailian builtins explicitly disabled in the toolkit. */
+	disabled_builtins?: string[];
 	/** Permission inherited by every enabled builtin without an explicit override. */
 	default_permission?: "allow" | "ask";
 	mcp?: AgentMcpToolkitDecl[];
 	permissions?: Record<string, "allow" | "ask">;
 }
 
+interface AgentMcpToolSettings {
+	enabled: boolean;
+	permission_policy?: { type: "always_allow" | "always_ask" };
+}
+
 export interface AgentMcpToolkitDecl {
 	type: "mcp_toolkit";
 	mcp_server_name: string;
-	default_config?: { enabled: boolean };
+	default_config?: AgentMcpToolSettings;
 	/** Per-tool overrides; omitted or empty uses default_config for every tool. */
-	configs?: Array<{ name: string; enabled: boolean }>;
+	configs?: Array<AgentMcpToolSettings & { name: string }>;
 }
 
 export interface McpServerDecl {
@@ -313,7 +324,10 @@ export interface SessionGithubRepoResourceDecl extends Omit<DeploymentGithubRepo
 	authorization_token: string;
 }
 
-export type SessionResourceDecl = SessionGithubRepoResourceDecl | SessionMemoryStoreResourceDecl;
+export type SessionResourceDecl =
+	| SessionGithubRepoResourceDecl
+	| SessionMemoryStoreResourceDecl
+	| SessionMemoryLibraryResourceDecl;
 
 export interface SessionMemoryStoreResourceDecl {
 	type: "memory_store";
@@ -321,6 +335,18 @@ export interface SessionMemoryStoreResourceDecl {
 	memory_store: string;
 	access?: "read_write" | "read_only";
 	instructions?: string;
+}
+
+/** An existing AgentStudio Memory library selected for a Bailian Session. */
+export interface SessionMemoryLibraryResourceDecl {
+	type: "memory_library";
+	/** Remote library ID. This resource does not use project State. */
+	memory_store_id: string;
+	entity_id: string;
+	access?: "read_write" | "read_only";
+	description?: string;
+	project_ids?: string[];
+	profile_schema?: string;
 }
 
 export interface DeploymentFileResource {

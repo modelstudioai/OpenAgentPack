@@ -233,6 +233,7 @@ export async function importResource(
 		content_hash: contentHash,
 		desired_hash: contentHash,
 		desired_comparable_hash: memoryImport ? desiredComparableHash : remoteHash,
+		desired_comparable_version: remote ? provider?.getComparableVersion?.(address.type) : undefined,
 		desired_readiness_baseline: buildReadinessBaseline(getResourceDeclaration(address, ctx.config)),
 		remote_hash: remoteHash,
 		remote_snapshot: remote ? (remote.snapshot ?? remote.comparable) : undefined,

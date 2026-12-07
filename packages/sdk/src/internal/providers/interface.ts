@@ -125,6 +125,8 @@ export interface ComparableRemoteResource {
 	version?: number;
 	comparable: unknown;
 	snapshot?: unknown;
+	/** Hash of the same remote resource in the unversioned comparison format. */
+	legacyComparableHash?: string;
 }
 
 /**
@@ -268,6 +270,7 @@ export interface ProviderAdapter {
 	listVaultResources?(options?: VaultListOptions): Promise<VaultPage>;
 	getRemoteVault?(id: string): Promise<CloudVault>;
 	getDriftSupport?(type: ResourceType): DriftSupport;
+	getComparableVersion?(type: ResourceType): number | undefined;
 	readComparableResource?(
 		type: ResourceType,
 		id: string | null,

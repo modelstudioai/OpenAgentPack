@@ -14,6 +14,9 @@ import { providerMountPrefix, resolveSandboxMountPath } from "../utils/sandbox-m
 import {
 	collectBailianSubagentToolPermissionDiagnostics,
 	findMissingBailianMcpToolConfigs,
+	getBailianKnowledgeBindingIssue,
+	getBailianMemoryLibraryIssue,
+	MAX_BAILIAN_SESSION_MEMORY_RESOURCES,
 } from "../validation/bailian.ts";
 import { getDeploymentEnvironmentVariablesIssue } from "../validation/deployment-environment.ts";
 import { resolveAgentMaterialization } from "./agent-materialization.ts";
@@ -360,6 +363,28 @@ export function collectProviderCapabilities(
 				name,
 				provider: providerName,
 			};
+			if (providerName === "bailian") {
+				const issue = getBailianKnowledgeBindingIssue(agent);
+				if (issue) {
+					diagnostics.error("bailian.agent.knowledge_application_id.required", `agent.${name}: ${issue}`, address);
+				}
+			} else if (agent.knowledge_application_id !== undefined) {
+				diagnostics.error(
+					`${providerName}.agent.knowledge_application_id.unsupported`,
+					`agent.${name}: knowledge_application_id requires the bailian provider. / 知识检索服务绑定仅支持百炼。`,
+					address,
+				);
+			}
+			if (
+				providerName !== "bailian" &&
+				(agent.tools?.default_enabled !== undefined || agent.tools?.disabled_builtins !== undefined)
+			) {
+				diagnostics.error(
+					`${providerName}.agent.tool_defaults.unsupported`,
+					`agent.${name}: tools.default_enabled and tools.disabled_builtins are supported only by Bailian.`,
+					address,
+				);
+			}
 			const asksForApproval =
 				agent.tools?.default_permission === "ask" ||
 				Object.values(agent.tools?.permissions ?? {}).some((permission) => permission === "ask");
@@ -402,7 +427,7 @@ export function collectProviderCapabilities(
 						address,
 					);
 				}
-				if (resource.type === "memory_store") continue;
+				if (resource.type !== "github_repository") continue;
 				const mountPrefix = providerMountPrefix(providerName);
 				if (
 					mountPrefix &&
@@ -418,13 +443,17 @@ export function collectProviderCapabilities(
 				}
 			}
 			if (providerName === "bailian") {
+				const issue = getBailianMemoryLibraryIssue(agent.resources, !!agent.memory_stores?.length);
+				if (issue) {
+					diagnostics.error("bailian.agent.memory_library.invalid", `agent.${name}: ${issue}`, address);
+				}
 				const effectiveMemoryStores = new Set([
 					...(agent.memory_stores ?? []),
 					...(agent.resources ?? []).flatMap((resource) =>
 						resource.type === "memory_store" ? [resource.memory_store] : [],
 					),
 				]);
-				if (effectiveMemoryStores.size > 8) {
+				if (effectiveMemoryStores.size > MAX_BAILIAN_SESSION_MEMORY_RESOURCES) {
 					diagnostics.error(
 						"bailian.agent.memory_store.limit",
 						`agent.${name}: a Session can mount at most 8 Memory Stores / 百炼会话最多挂载 8 个记忆库。`,
@@ -588,20 +617,15 @@ export function collectProviderCapabilities(
 					name,
 					provider: providerName,
 				};
-				const effectiveMemoryStores = new Set([
-					...(deployment.memory_stores ?? []),
-					...(deployment.resources ?? []).flatMap((resource) =>
-						resource.type === "memory_store" ? [resource.memory_store] : [],
-					),
-				]);
-				if (!effectiveMemoryStores.size) {
-					const deployedAgent = config.agents?.[deployment.agent];
-					for (const memoryStore of deployedAgent?.memory_stores ?? []) effectiveMemoryStores.add(memoryStore);
-					for (const resource of deployedAgent?.resources ?? []) {
-						if (resource.type === "memory_store") effectiveMemoryStores.add(resource.memory_store);
-					}
-				}
-				if (effectiveMemoryStores.size) {
+				const deployedAgent = config.agents?.[deployment.agent];
+				if (
+					deployment.memory_stores?.length ||
+					deployment.resources?.some((resource) => resource.type === "memory_store") ||
+					deployedAgent?.memory_stores?.length ||
+					deployedAgent?.resources?.some(
+						(resource) => resource.type === "memory_store" || resource.type === "memory_library",
+					)
+				) {
 					diagnostics.error(
 						"bailian.deployment.memory_store.unsupported",
 						`deployment.${name}: Bailian Deployment resources accept files only; create a Session to mount Memory Stores / 百炼 Deployment 仅支持文件资源，请通过 Session 挂载记忆库。`,

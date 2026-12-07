@@ -884,6 +884,7 @@ async function executeActionInner(
 		content_hash: hash,
 		desired_hash: hash,
 		desired_comparable_hash: remoteHash,
+		desired_comparable_version: remoteHash ? provider.getComparableVersion?.(type) : undefined,
 		desired_readiness_baseline: buildReadinessBaseline(getResourceDeclaration(address, ctx.config)),
 		remote_hash: remoteHash,
 		remote_snapshot: remoteSnapshot,

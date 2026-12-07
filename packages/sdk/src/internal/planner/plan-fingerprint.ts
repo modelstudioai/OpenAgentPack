@@ -33,6 +33,7 @@ export function resourcePlanFingerprint(input: FingerprintInput): string {
 			desired_hash: resource.desired_hash,
 			remote_hash: resource.remote_hash,
 			desired_comparable_hash: resource.desired_comparable_hash,
+			desired_comparable_version: resource.desired_comparable_version,
 			desired_readiness_baseline: resource.desired_readiness_baseline,
 			externally_managed: resource.externally_managed,
 			api_mode: resource.api_mode,

@@ -29,6 +29,7 @@ export interface AgentBuildInput {
 	vault?: string;
 	provider?: string;
 	builtinTools?: string[];
+	knowledgeApplicationId?: string;
 	skills?: AgentSkillBuildInput[];
 	mcp?: AgentMcpBuildInput[];
 	metadata?: Record<string, string>;
@@ -50,34 +51,40 @@ export function buildAgentDecl(base: AgentDecl | undefined, input: AgentBuildInp
 	if (model === undefined) {
 		throw new Error("buildAgentDecl: 'model' is required — provide input.model or a base agent with a model.");
 	}
+	const knowledgeId = input.knowledgeApplicationId;
+	if (knowledgeId !== undefined && (typeof knowledgeId !== "string" || !knowledgeId.trim())) {
+		throw new Error("buildAgentDecl: knowledgeApplicationId must be a nonempty retrieval service ID.");
+	}
 
 	const builtin =
 		input.builtinTools && input.builtinTools.length > 0 ? input.builtinTools : (base?.tools?.builtin ?? []);
-	const mcp = input.mcp ?? [];
 	const customSkills: Record<string, SkillDecl> = {};
 
-	const mcpToolkits: AgentMcpToolkitDecl[] = mcp.map((binding) => ({
-		type: "mcp_toolkit",
-		mcp_server_name: binding.serverName,
-		default_config: { enabled: binding.defaultEnabled ?? false },
-		configs: (binding.tools ?? []).map((tool) => ({ name: tool.name, enabled: tool.enabled ?? true })),
-	}));
+	const mcpToolkits: AgentMcpToolkitDecl[] | undefined =
+		input.mcp?.map((binding) => ({
+			type: "mcp_toolkit",
+			mcp_server_name: binding.serverName,
+			default_config: { enabled: binding.defaultEnabled ?? false },
+			configs: (binding.tools ?? []).map((tool) => ({ name: tool.name, enabled: tool.enabled ?? true })),
+		})) ?? (base ? base.tools?.mcp : []);
 
-	const mcpServers: McpServerDecl[] = mcp.map((binding) => ({
-		name: binding.serverName,
-		type: binding.serverType,
-		url: binding.serverUrl,
-	}));
+	const mcpServers: McpServerDecl[] | undefined =
+		input.mcp?.map((binding) => ({
+			name: binding.serverName,
+			type: binding.serverType,
+			url: binding.serverUrl,
+		})) ?? (base ? base.mcp_servers : []);
 
-	const skills: AgentSkillDecl[] = (input.skills ?? []).map((skill) => {
-		if (skill.kind === "custom") {
-			if (skill.name && skill.source) {
-				customSkills[skill.name] = { source: skill.source, description: skill.description, provider: input.provider };
+	const skills: AgentSkillDecl[] | undefined =
+		input.skills?.map((skill) => {
+			if (skill.kind === "custom") {
+				if (skill.name && skill.source) {
+					customSkills[skill.name] = { source: skill.source, description: skill.description, provider: input.provider };
+				}
+				return skill.name ?? "";
 			}
-			return skill.name ?? "";
-		}
-		return { type: "official", skill_id: skill.code ?? "", version: skill.version };
-	});
+			return { type: "official", skill_id: skill.code ?? "", version: skill.version };
+		}) ?? (base ? base.skills : []);
 
 	const agent: AgentDecl = {
 		...(base ?? {}),
@@ -87,18 +94,15 @@ export function buildAgentDecl(base: AgentDecl | undefined, input: AgentBuildInp
 		instructions: input.instructions ?? base?.instructions ?? "",
 		...(input.environment ? { environment: input.environment } : {}),
 		...(input.vault ? { vault: input.vault } : {}),
+		...(knowledgeId !== undefined ? { knowledge_application_id: knowledgeId.trim() } : {}),
 		provider: input.provider ?? base?.provider,
-		tools: {
-			...(base?.tools ?? { builtin: [] }),
-			builtin,
-			mcp: mcpToolkits,
-		},
+		tools:
+			base && input.builtinTools === undefined && input.mcp === undefined
+				? base.tools
+				: { ...base?.tools, builtin, ...(mcpToolkits ? { mcp: mcpToolkits } : {}) },
 		mcp_servers: mcpServers,
 		skills,
-		metadata: {
-			...(base?.metadata ?? {}),
-			...(input.metadata ?? {}),
-		},
+		metadata: base && input.metadata === undefined ? base.metadata : { ...base?.metadata, ...input.metadata },
 	};
 
 	return { agent, customSkills };

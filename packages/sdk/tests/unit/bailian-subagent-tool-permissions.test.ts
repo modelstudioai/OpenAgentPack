@@ -42,6 +42,42 @@ describe("百炼子 Agent 的有效工具审批校验", () => {
 		expect(diagnostics.map((item) => item.code)).toContain("bailian.agent.multiagent.tool_permissions.unsupported");
 	});
 
+	test.each([false, true])("检索服务绑定的工具继承成员默认审批，其他工具可独立覆盖（Self=%p）", (self) => {
+		const tools: AgentToolsDecl = self
+			? { builtin: [], default_permission: "ask" }
+			: { builtin: ["read"], default_permission: "ask", permissions: { read: "allow" } };
+		const config = configuration(tools, self);
+		const member = config.agents![self ? "lead" : "worker"]!;
+		member.knowledge_application_id = "aid-support";
+		const diagnostics = validateProjectConfig(config);
+		expect(diagnostics).toContainEqual(
+			expect.objectContaining({
+				code: "bailian.agent.multiagent.tool_permissions.unsupported",
+				message: expect.stringContaining("requires approval for search_knowledgebases,"),
+			}),
+		);
+
+		member.tools = {
+			builtin: ["read", "search_knowledgebases"],
+			default_permission: "ask",
+			permissions: { read: "allow", search_knowledgebases: "allow" },
+		};
+		expect(validateProjectConfig(config)).toEqual([]);
+	});
+
+	test("默认启用的成员工具仍继承审批，单独允许检索工具不会放开其他工具", () => {
+		const config = configuration({
+			builtin: ["search_knowledgebases"],
+			default_enabled: true,
+			default_permission: "ask",
+			permissions: { search_knowledgebases: "allow" },
+		});
+		config.agents!.worker!.knowledge_application_id = "aid-support";
+		expect(validateProjectConfig(config)).toContainEqual(
+			expect.objectContaining({ code: "bailian.agent.multiagent.tool_permissions.unsupported" }),
+		);
+	});
+
 	test.each([
 		{ builtin: ["bash"], default_permission: "ask", permissions: { Bash: "allow" } },
 		{ builtin: [], default_permission: "ask" },

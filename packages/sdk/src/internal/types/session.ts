@@ -1,3 +1,5 @@
+import type { SessionMemoryLibraryResourceDecl } from "./config.ts";
+
 export interface SessionFileResource {
 	file_id: string;
 	// Sandbox path the uploaded file mounts at. The provider rejects a file resource
@@ -20,7 +22,10 @@ export interface SessionMemoryStoreResource {
 	instructions?: string;
 }
 
-export type SessionResource = SessionGithubRepositoryResource | SessionMemoryStoreResource;
+export type SessionResource =
+	| SessionGithubRepositoryResource
+	| SessionMemoryStoreResource
+	| SessionMemoryLibraryResourceDecl;
 
 /** Provider response resource, including server-assigned sandbox mount paths. */
 export interface SessionResourceInfo extends Record<string, unknown> {

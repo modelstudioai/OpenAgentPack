@@ -34,7 +34,7 @@ describe("directory project resource examples", () => {
 		expect(Object.keys(expected).filter((path) => path.includes("/_examples/")).length).toBe(10);
 		expect(JSON.parse(await readFile(resolve(root, "agents/assistant/agent.json"), "utf8"))).toEqual({
 			name: "Assistant",
-			model: "qwen3.7-max",
+			model: "performance",
 		});
 		await expect(stat(resolve(root, ".env"))).rejects.toMatchObject({ code: "ENOENT" });
 		await expect(stat(resolve(root, ".openagentpack/build/agents.yaml"))).rejects.toMatchObject({ code: "ENOENT" });

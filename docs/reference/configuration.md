@@ -334,6 +334,7 @@ agents:
     tunnel: <string>              # optional; Qoder BYOC tunnel name
     provider: <string>
     tools: { builtin: [...], default_permission: allow, mcp: [...], permissions: {...} }
+    knowledge_application_id: aid-example  # optional; Bailian knowledge retrieval service ID
     mcp_servers: [ { name, type?, url? } ]
     skills: [ <string> | { type, skill_id, version? } ]
     vault: <string>
@@ -407,9 +408,12 @@ If the preflight cannot resolve the Identity, Template, or Store lookup, destroy
 | `provider` | string | no | Pin the agent to one provider. |
 | `files` | `(string \| { file, mount_path })[]` | no | String references are inherited by Qoder Forward Templates; objects mount declared top-level Files into every new Session. `file` is the logical File name; the path is normalized under the provider mount root. |
 | `tools.builtin` | string[] | yes (in `tools`) | Lowercase tool names. |
+| `tools.default_enabled` | boolean | no | Bailian default for unlisted builtin tools. Set to `true` to keep the provider's default toolkit enabled alongside a knowledge binding or MCP toolkit. |
+| `tools.disabled_builtins` | string[] | no | Bailian builtin tools to explicitly disable, including exceptions to a default-enabled toolkit. |
 | `tools.default_permission` | `"allow"` \| `"ask"` | no | Permission inherited by enabled builtins; defaults to `allow`. |
-| `tools.permissions` | map<string,`"allow"`\|`"ask"`> | no | Case- and separator-insensitive overrides for enabled builtins. Unknown and duplicate normalized names are rejected. |
+| `tools.permissions` | map<string,`"allow"`\|`"ask"`> | no | Per-tool approval overrides. When `tools.default_enabled` is explicit, a permission can name a tool whose enablement follows that default. Names are case- and separator-insensitive and must be unique after normalization. |
 | `tools.mcp[]` | McpToolkitDecl[] | no | Select tools from an official MCP server. |
+| `knowledge_application_id` | string | no | Bind a Bailian knowledge retrieval service by its service ID. Apply a different ID to switch services. To detach, remove the field and any explicit `search_knowledgebases` tool or permission entry, then apply. |
 | `mcp_servers[]` | `{ name, type?, url? }` | no | URL (`url`/`http`) or `official` MCP server. |
 | `skills[]` | string \| AgentSkillRef | no | Skill name or `{ type: "official"\|"custom", skill_id, version? }`. |
 | `vault` | string | no | Vault name. |
@@ -481,7 +485,7 @@ Qoder Self and Advisors, explicit member versions, external Forward Templates, a
 
 ### Session resources
 
-Bailian managed Sessions support Memory Store resources. Both forms below
+Bailian managed Sessions support builtin Memory Stores. Both forms below
 reference top-level `memory_stores` by their logical YAML key:
 
 ```yaml
@@ -504,6 +508,34 @@ same provider. `instructions` is limited to 4096 characters. The server chooses
 the mount path; do not declare `mount_path` on a Memory resource. The SDK sends
 `resources[].memory_store_id`, `access`, and optional `instructions`, and preserves
 server-returned resources and mount paths in Session details.
+
+For an existing Bailian AgentStudio Memory library, declare a `memory_library`
+Session resource:
+
+```yaml
+agents:
+  assistant:
+    resources:
+      - type: memory_library
+        memory_store_id: library_example
+        entity_id: "${MEMORY_ENTITY_ID}"
+        access: read_only
+        description: Recall this customer's confirmed preferences.
+        project_ids: [fact_rule_id, skill_rule_id]
+        profile_schema: profile_template_id
+```
+
+`memory_store_id` and `entity_id` are required. Access defaults to `read_write`.
+`description`, up to five distinct fact or skill rule IDs in `project_ids`, and one
+profile template ID in `profile_schema` are optional. Omitting rules uses the
+service defaults. Omitting the template leaves profile extraction disabled.
+The SDK sends the library ID directly with `provider: agentstudio_memory` in
+the Session API's `memory_store` resource.
+
+A Session accepts up to eight memory bindings of a single type. Set either
+builtin Memory Stores or Memory libraries in the Agent's configuration. Explicit
+Session resources replace the Agent's `resources`, and an explicit selection
+of the other memory type also overrides inherited memory for that Session.
 
 Qoder and Claude managed Sessions support a provider-neutral GitHub repository resource:
 
@@ -541,6 +573,10 @@ tools:
         - name: bailian_web_search
           enabled: true
 ```
+
+For Bailian, `default_config.permission_policy` and each tool override's
+`permission_policy` accept `{ type: always_ask }` or `{ type: always_allow }`.
+An omitted per-tool policy inherits the toolkit default.
 
 ## Deployment
 
