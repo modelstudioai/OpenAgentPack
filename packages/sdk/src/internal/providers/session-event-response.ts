@@ -1,5 +1,11 @@
 import type { EventListOptions, ProviderSessionEvent, ProviderSessionEventList } from "../types/session-event.ts";
 
+interface EventPageOptions {
+	forwardAfterId?: boolean;
+	forwardTypes?: boolean;
+	parsePage?: (payload: unknown) => { data: Record<string, unknown>[]; next_page: string | null };
+}
+
 /**
  * Shared `listSessionEvents` implementation for the managed-agents-style events
  * endpoint. All providers paginate with the same opaque forward cursor
@@ -14,7 +20,7 @@ export async function listSessionEventsPaged(
 	sessionId: string,
 	options: EventListOptions | undefined,
 	toEvent: (raw: Record<string, unknown>) => ProviderSessionEvent,
-	config?: { forwardAfterId?: boolean; forwardTypes?: boolean },
+	config?: EventPageOptions,
 ): Promise<ProviderSessionEventList> {
 	return listEventsAtPathPaged(client, `/sessions/${sessionId}/events`, options, toEvent, config);
 }
@@ -25,7 +31,7 @@ export async function listEventsAtPathPaged(
 	path: string,
 	options: EventListOptions | undefined,
 	toEvent: (raw: Record<string, unknown>) => ProviderSessionEvent,
-	config?: { forwardAfterId?: boolean; forwardTypes?: boolean },
+	config?: EventPageOptions,
 ): Promise<ProviderSessionEventList> {
 	const params = new URLSearchParams();
 	if (options?.limit) params.set("limit", String(options.limit));
@@ -42,10 +48,8 @@ export async function listEventsAtPathPaged(
 	if (config?.forwardAfterId && options?.after_id) params.set("after_id", options.after_id);
 	const qs = params.toString();
 	const url = `${path}${qs ? `?${qs}` : ""}`;
-	const res = (await (options?.signal ? client.get(url, { signal: options.signal }) : client.get(url))) as Record<
-		string,
-		unknown
-	>;
+	const payload = await (options?.signal ? client.get(url, { signal: options.signal }) : client.get(url));
+	const res: Record<string, unknown> = config?.parsePage?.(payload) ?? (payload as Record<string, unknown>);
 	const data = (res.data ?? []) as Record<string, unknown>[];
 	const nextPage = (res.next_page as string | null | undefined) ?? undefined;
 	return {

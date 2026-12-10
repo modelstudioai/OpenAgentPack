@@ -28,6 +28,16 @@ The package entry is `.`. It also exposes three narrow, browser-safe subpath con
 
 Everything re-exported from these entries is public SDK surface. The engine itself lives under `src/internal/` and is deliberately not reachable from outside the package — there is no `exports` condition that resolves into it.
 
+## Bailian AgentStudio Inner API
+
+`createBailianInnerApiClient({ baseUrl, fetch })` creates a runtime client for an authorized caller.
+Use an AgentStudio origin or API URL and bind each instance to the host's authenticated fetch.
+The host supplies identity headers and network routing. The client shares the Bailian wire protocol and event mappers.
+
+The client supports remote Agent lookup, version-bound Session creation, Session and event queries,
+resource mounting, file upload and download, and SSE snapshots. Session event streams and HTTP operations
+use the instance's fetch. Callers can pass an `AbortSignal` and use `onReady` for the upstream SSE connection.
+
 ## Session 事件内容策略
 
 `@openagentpack/sdk/session-events` 导出的 `sanitizeSessionEvent()` 和
