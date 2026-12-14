@@ -5,6 +5,21 @@ import { BailianClient } from "../../src/internal/providers/bailian/client.ts";
 const origin = "https://ma.test";
 const root = "/api/v1/agentstudio";
 
+test("preserves session metadata on creation so the same filters can find the session", async () => {
+	const agent = { id: "agent_scoped", version: 7 };
+	const metadata = { source: "workspace", project: "Q4" };
+	const client = createBailianInnerApiClient({
+		baseUrl: origin,
+		fetch: async (input, init) => {
+			expect(new URL(String(input)).pathname).toBe(`${root}/sessions`);
+			expect(init?.method).toBe("POST");
+			expect(JSON.parse(String(init?.body))).toEqual({ agent, title: "Report", metadata });
+			return Response.json({ id: "sesn_created" });
+		},
+	});
+	await client.createSession({ agent, title: "Report", metadata });
+});
+
 test("sends the registered Agent version and keeps native Session update and filters", async () => {
 	const controller = new AbortController();
 	const [created, updated, visible] = [

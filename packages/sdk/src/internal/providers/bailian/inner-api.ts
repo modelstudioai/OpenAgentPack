@@ -19,6 +19,7 @@ export interface BailianInnerApiClientOptions {
 export interface BailianInnerApiCreateSessionInput {
 	agent: { id: string; version: number };
 	title?: string;
+	metadata?: Record<string, string>;
 	resources?: readonly {
 		type: "memory_store";
 		memory_store_id: string;
@@ -157,10 +158,11 @@ export function createBailianInnerApiClient({ baseUrl, fetch }: BailianInnerApiC
 			};
 		},
 		async createSession(input: BailianInnerApiCreateSessionInput, options?: RequestOptions) {
-			const { agent, title, resources } = input;
+			const { agent, title, metadata, resources } = input;
 			const body = {
 				agent: { id: pathId(agent.id), version: agent.version },
 				...(title !== undefined ? { title } : {}),
+				...(metadata !== undefined ? { metadata } : {}),
 				...(resources?.length ? { resources } : {}),
 			};
 			const raw = responseObject(await http.post("/sessions", body, options));
