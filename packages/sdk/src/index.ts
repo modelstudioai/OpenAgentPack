@@ -14,6 +14,15 @@ export type {
 // servers) can branch on them and surface statusCode/responseBody structurally
 // instead of parsing the message string.
 export { ApiError, ConflictError } from "./internal/providers/base-client.ts";
+export {
+	type BailianInnerApiClient,
+	type BailianInnerApiClientOptions,
+	type BailianInnerApiCreateSessionInput,
+	type BailianInnerApiSessionListFilters,
+	type BailianInnerApiSessionUpdateInput,
+	createBailianInnerApiClient,
+	ManagedApiResponseError,
+} from "./internal/providers/bailian/inner-api.ts";
 
 // Transport seam: hosts install a fetch-compatible implementation to add
 // cross-cutting request concerns (tracking headers, logging) without touching

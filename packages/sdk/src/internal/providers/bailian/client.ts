@@ -1,4 +1,5 @@
 import { UserError } from "../../errors.ts";
+import type { FetchLike } from "../../transport.ts";
 import { BaseApiClient } from "../base-client.ts";
 
 export interface BailianClientConfig {
@@ -11,14 +12,15 @@ export class BailianClient extends BaseApiClient {
 	protected baseUrl: string;
 	protected errorPrefix = "Bailian API";
 	protected paginationStrategy = "page" as const;
-	private apiKey: string;
+	private readonly apiKey: string | undefined;
 
-	constructor(config: BailianClientConfig) {
-		super();
-		this.apiKey = config.apiKey;
+	constructor(config: BailianClientConfig | { baseUrl: string; fetch: FetchLike }) {
+		const innerApi = "fetch" in config;
+		super(innerApi ? config.fetch : undefined);
+		this.apiKey = innerApi ? undefined : config.apiKey;
 		if (config.baseUrl) {
 			this.baseUrl = config.baseUrl;
-		} else if (config.workspaceId) {
+		} else if (!innerApi && config.workspaceId) {
 			this.baseUrl = `https://${config.workspaceId}.cn-beijing.maas.aliyuncs.com/api/v1/agentstudio`;
 		} else {
 			throw new UserError("bailian provider requires either base_url or workspace_id");
@@ -26,11 +28,17 @@ export class BailianClient extends BaseApiClient {
 	}
 
 	protected headers(): Record<string, string> {
+		if (this.apiKey === undefined) return { Accept: "application/json", "Content-Type": "application/json" };
 		return {
 			"Content-Type": "application/json",
 			Authorization: `Bearer ${this.apiKey}`,
 			"x-dashscope-agentstudio-source-config": "openagentpack",
 		};
+	}
+
+	protected override readJson(response: Response): Promise<unknown> {
+		if (this.apiKey === undefined && !response.body) return Promise.resolve(undefined);
+		return super.readJson(response);
 	}
 
 	protected override isConflict(status: number, body: string): boolean {
