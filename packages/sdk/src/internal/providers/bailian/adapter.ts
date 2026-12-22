@@ -150,6 +150,7 @@ import {
 	toSessionEvent,
 	vaultToDecl,
 } from "./mapper.ts";
+import { bailianSessionListParams, toRuntimeResourceMountPath } from "./session-requests.ts";
 import { streamBailianSessionEvents } from "./session-stream.ts";
 import { listBailianSessionThreadEvents, listBailianSessionThreads } from "./session-threads.ts";
 import { getBailianUsageSummary, getBailianUsageTrend } from "./usage.ts";
@@ -1205,13 +1206,7 @@ export class BailianAdapter implements ProviderAdapter {
 	}
 
 	async listSessions(filter?: SessionFilter): Promise<SessionListResult> {
-		const params = new URLSearchParams();
-		if (filter?.agent_id) params.set("agent_id", filter.agent_id);
-		for (const status of filter?.statuses ?? []) params.append("statuses[]", status);
-		if (filter?.created_at_gte) params.set("created_at[gte]", filter.created_at_gte);
-		if (filter?.created_at_lte) params.set("created_at[lte]", filter.created_at_lte);
-		if (filter?.limit) params.set("limit", String(filter.limit));
-		if (filter?.page) params.set("page", filter.page);
+		const params = bailianSessionListParams(filter);
 		const qs = params.toString();
 		const res = (await this.client.get(`/sessions${qs ? `?${qs}` : ""}`)) as Record<string, unknown>;
 		const data = (res.data ?? []) as Record<string, unknown>[];
@@ -1427,24 +1422,6 @@ export function toSessionInfo(res: Record<string, unknown>): ProviderSessionInfo
 		sessionInfo.environment_variables = environmentVariables as Record<string, string>;
 	}
 	return sessionInfo;
-}
-
-/** Sandbox session root on bailian; the runtime resources API takes paths relative to it. */
-const BAILIAN_SESSION_SANDBOX_ROOT = "/mnt/session";
-
-/**
- * Runtime resource mount_path wire convention: absolute under `/uploads/`. Accept the
- * full sandbox path used by the neutral layer and create-session API (`/mnt/session/uploads/…`),
- * or an already wire-shaped `/uploads/…` path; anything else is rejected client-side.
- */
-function toRuntimeResourceMountPath(mountPath: string): string {
-	const wirePath = mountPath.startsWith(`${BAILIAN_SESSION_SANDBOX_ROOT}/`)
-		? mountPath.slice(BAILIAN_SESSION_SANDBOX_ROOT.length)
-		: mountPath;
-	if (wirePath === "/uploads" || wirePath.startsWith("/uploads/")) return wirePath;
-	throw new UserError(
-		`bailian runtime mount_path must resolve to '/uploads/…' (sandbox '${BAILIAN_SESSION_SANDBOX_ROOT}/uploads/…'); received '${mountPath}'.`,
-	);
 }
 
 /** Raw bailian session-resource object → neutral SessionResourceInfo; the full payload rides in `attributes`. */

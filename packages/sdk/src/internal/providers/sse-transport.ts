@@ -1,4 +1,4 @@
-import { resolveFetch } from "../transport.ts";
+import { type FetchLike, resolveFetch } from "../transport.ts";
 import { SseParser } from "./sse-parser.ts";
 
 export interface SseRequestOptions {
@@ -114,8 +114,11 @@ export async function* streamSse(
 	headers: Record<string, string>,
 	options: SseRequestOptions = {},
 	checkLegacyResponse: (response: Response) => Promise<void>,
+	transport: { fetch?: FetchLike; requireEventStream?: boolean } = {},
 ): AsyncGenerator<Record<string, unknown>> {
 	const strict = options.strict === true;
+	const requireEventStream = transport.requireEventStream === true;
+	const validateEventObject = strict || requireEventStream;
 	// The legacy path has no new timeout unless the caller explicitly opts in.
 	const connectTimeout = timeout(options.connectTimeoutMs, strict ? 30_000 : undefined);
 	const idleTimeout = timeout(options.idleTimeoutMs, strict ? 180_000 : undefined);
@@ -127,7 +130,7 @@ export async function* streamSse(
 		let response: Response;
 		try {
 			response = await cancellation.wait(
-				resolveFetch()(url, {
+				(transport.fetch ?? resolveFetch())(url, {
 					method: "GET",
 					headers: { ...headers, Accept: "text/event-stream", ...options.headers },
 					signal: cancellation.controller.signal,
@@ -140,6 +143,11 @@ export async function* streamSse(
 		}
 		if (strict && !response.ok) throw new SseTransportError("http", response.status);
 		if (!strict) await cancellation.wait(checkLegacyResponse(response));
+		const contentType = response.headers.get("content-type") ?? "";
+		if (requireEventStream && !/^text\/event-stream\s*(?:;|$)/i.test(contentType)) {
+			await response.body?.cancel().catch(() => {});
+			throw new SseTransportError("protocol");
+		}
 		if (!response.body) throw new SseTransportError("protocol");
 		const activeReader = response.body.getReader();
 		reader = activeReader;
@@ -176,12 +184,12 @@ export async function* streamSse(
 				let parsed: Record<string, unknown>;
 				try {
 					parsed = JSON.parse(frame.data) as Record<string, unknown>;
-					if (strict && (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))) {
+					if (validateEventObject && (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))) {
 						throw new Error("Invalid event object");
 					}
-					if (!strict && frame.id !== undefined && parsed.id === undefined) parsed.id = frame.id;
+					if (!validateEventObject && frame.id !== undefined && parsed.id === undefined) parsed.id = frame.id;
 				} catch {
-					if (strict) throw new SseTransportError("protocol");
+					if (validateEventObject) throw new SseTransportError("protocol");
 					continue;
 				}
 				cancellation.throwIfAborted();

@@ -25,6 +25,45 @@ const finish = (id: string, content?: unknown[]) => ({
 const text = (value: string) => [{ type: "text", text: value }];
 
 describe("public browser Bailian normalizer", () => {
+	test("marks only live text completions and keeps explicit empty bodies distinct from omitted content", () => {
+		const normalizer = createBailianSessionEventNormalizer({ preserveCompletionContentPresence: true });
+		for (const type of ["message", "reasoning"]) {
+			normalizer.push(start(type, type));
+			normalizer.push(delta(type, "AB"));
+			const first = normalizer.push(finish(type, text("A")))!;
+			expect(first.content).toEqual(text("A"));
+			expect(first.metadata?.openagentpack_content_present).toBe(true);
+			expect(normalizer.push(finish(type))).toMatchObject({
+				content: text("A"),
+				metadata: { openagentpack_content_present: false },
+			});
+			expect(normalizer.push(finish(type))).toBeUndefined();
+			for (const content of [text(""), []]) {
+				expect(normalizer.push(finish(type, content))).toMatchObject({
+					content,
+					metadata: { openagentpack_content_present: true },
+				});
+			}
+			expect(first.metadata?.openagentpack_content_present).toBe(true);
+		}
+		const history = normalizer.seed({ ...finish("past"), type: "reasoning" });
+		expect(history?.content).toBeUndefined();
+		expect(history?.metadata).toEqual({ event_status: "completed" });
+		expect(normalizer.push({ ...finish("tool"), type: "tool_call" })?.metadata).not.toHaveProperty(
+			"openagentpack_content_present",
+		);
+	});
+
+	test("completion presence does not weaken resumed message validation", () => {
+		const normalizer = createBailianSessionEventNormalizer({ preserveCompletionContentPresence: true });
+		normalizer.seed({ ...start("m"), content: text("partial") });
+		expect(() => normalizer.push(finish("m"))).toThrow("missing an authoritative content snapshot");
+		expect(normalizer.push(finish("m", text("final")))).toMatchObject({
+			content: text("final"),
+			metadata: { openagentpack_content_present: true },
+		});
+	});
+
 	test("maps interleaved incremental frames to independent cumulative snapshots", () => {
 		const normalizer = createBailianSessionEventNormalizer({ redact: false, truncate: false });
 		expect(normalizer.push(delta("a", "B", 1))).toBeUndefined();

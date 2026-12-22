@@ -6,6 +6,8 @@ import { BailianEventAccumulator } from "./event-accumulator.ts";
 export interface BailianSessionEventNormalizerOptions extends SessionEventSanitizerOptions {
 	/** Maximum retained identities, orphan frames and blocks per message. Defaults to 1024. */
 	maxEntries?: number;
+	/** Mark live message/reasoning completions with metadata.openagentpack_content_present. Defaults to false. */
+	preserveCompletionContentPresence?: boolean;
 }
 
 export interface BailianSessionEventNormalizer {
@@ -24,8 +26,12 @@ export interface BailianSessionEventNormalizer {
 export function createBailianSessionEventNormalizer(
 	options: BailianSessionEventNormalizerOptions = {},
 ): BailianSessionEventNormalizer {
-	const { maxEntries, ...policy } = options;
-	const accumulator = new BailianEventAccumulator({ maxEntries, boundContentBlocks: true });
+	const { maxEntries, preserveCompletionContentPresence, ...policy } = options;
+	const accumulator = new BailianEventAccumulator({
+		maxEntries,
+		boundContentBlocks: true,
+		preserveCompletionContentPresence,
+	});
 	const normalize = (event: ProviderSessionEvent | undefined): SessionEvent | undefined =>
 		event === undefined ? undefined : sanitizeSessionEvent(event, policy);
 	return {

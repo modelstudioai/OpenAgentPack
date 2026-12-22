@@ -33,12 +33,16 @@ export class BailianEventAccumulator {
 	private readonly interruptedMessages = new Set<string>();
 	private readonly maxEntries: number;
 	private readonly boundContentBlocks: boolean;
+	private readonly preserveCompletionContentPresence: boolean;
 	private pendingCount = 0;
 	private recovering = false;
 
-	constructor(options: { maxEntries?: number; boundContentBlocks?: boolean } = {}) {
+	constructor(
+		options: { maxEntries?: number; boundContentBlocks?: boolean; preserveCompletionContentPresence?: boolean } = {},
+	) {
 		this.maxEntries = options.maxEntries ?? 1024;
 		this.boundContentBlocks = options.boundContentBlocks ?? false;
+		this.preserveCompletionContentPresence = options.preserveCompletionContentPresence ?? false;
 		if (!Number.isInteger(this.maxEntries) || this.maxEntries < 1) {
 			throw new RangeError("Bailian accumulator maxEntries must be a positive integer.");
 		}
@@ -162,12 +166,13 @@ export class BailianEventAccumulator {
 
 	private ingest(raw: Record<string, unknown>, history: boolean): ProviderSessionEvent | undefined {
 		if (raw.object === "content") return this.ingestContent(raw);
+		// Capture this frame before sparse merging can inherit an earlier body.
+		const contentPresent =
+			this.preserveCompletionContentPresence && !history && raw.status === "completed"
+				? raw.content !== undefined
+				: undefined;
 		const id = typeof raw.id === "string" ? raw.id : raw.event_id;
-		if (typeof id !== "string" || !id) {
-			const event = toSessionEvent(raw, { event_format: "snapshot" });
-			this.correlateTool(event);
-			return event;
-		}
+		if (typeof id !== "string" || !id) return this.snapshot(raw, contentPresent);
 		const state = this.getState(id);
 		if (!history && state.historyFinalContent) return undefined;
 		if (!history && state.recoveringHistory && raw.status !== "completed") return undefined;
@@ -204,7 +209,7 @@ export class BailianEventAccumulator {
 		if (state.historySeeded && completes) {
 			state.historyFinalContent = state.identity.type === "message" || state.identity.type === "reasoning";
 		}
-		return this.emit(state, raw);
+		return this.emit(state, raw, contentPresent);
 	}
 
 	private ingestContent(raw: Record<string, unknown>, content?: SessionContentBlock): ProviderSessionEvent | undefined {
@@ -260,7 +265,23 @@ export class BailianEventAccumulator {
 		}
 	}
 
-	private emit(state: MessageState, raw: Record<string, unknown>): ProviderSessionEvent | undefined {
+	private snapshot(aggregate: Record<string, unknown>, contentPresent?: boolean): ProviderSessionEvent {
+		const event = toSessionEvent(aggregate, { event_format: "snapshot" });
+		const snapshot = event.snapshot;
+		if (contentPresent !== undefined && (snapshot?.type === "message" || snapshot?.type === "reasoning")) {
+			// Only annotate the emitted copy. A later explicit final with the same text must survive deduplication.
+			snapshot.metadata ??= {};
+			snapshot.metadata.openagentpack_content_present = contentPresent;
+		}
+		this.correlateTool(event);
+		return event;
+	}
+
+	private emit(
+		state: MessageState,
+		raw: Record<string, unknown>,
+		contentPresent?: boolean,
+	): ProviderSessionEvent | undefined {
 		// A sparse restart only identifies the message; it does not establish which
 		// pre-disconnection text or other blocks are missing from the resumed tail.
 		if (state.needsAuthoritativeContent) return undefined;
@@ -270,8 +291,7 @@ export class BailianEventAccumulator {
 				.sort(([a], [b]) => a - b)
 				.map(([, block]) => cloneEventValue(block));
 		}
-		const event = toSessionEvent(aggregate, { event_format: "snapshot" });
-		this.correlateTool(event);
+		const event = this.snapshot(aggregate, contentPresent);
 		const serialized = stableKey(event.snapshot);
 		// Only completed snapshots are deduplicated: repeated text deltas are legitimate output.
 		if (state.completed && state.lastSnapshot === serialized) return undefined;
