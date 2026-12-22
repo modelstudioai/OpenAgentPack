@@ -227,6 +227,39 @@ test("uses the instance fetch for SSE, signals readiness and cancels the connect
 	}
 });
 
+test("optionally distinguishes a status-only completion from an identical explicit final before deduplication", async () => {
+	for (const type of ["message", "reasoning"]) {
+		const content = [{ type: "text", text: "AB" }];
+		const partial = { id: "event_a", type, status: "in_progress", content };
+		const done = { id: "event_a", status: "completed" };
+		const final = { ...done, content };
+		const frames = [partial, done, final, final];
+		const client = createBailianInnerApiClient({
+			baseUrl: origin,
+			fetch: async (input) => {
+				expect(String(input)).toBe(`${origin}${root}/sessions/sesn_scoped/events/stream`);
+				return new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join(""), {
+					headers: { "content-type": "text/event-stream" },
+				});
+			},
+		});
+		const read = async (options = {}) => {
+			const events = [];
+			for await (const event of client.streamSessionEvents("sesn_scoped", options)) events.push(event);
+			return events;
+		};
+		const common = { type, event_id: partial.id, content };
+		const first = { ...common, metadata: { event_status: "in_progress" } };
+		const completed = { ...common, metadata: { event_status: "completed" } };
+		expect(await read()).toEqual([first, completed]);
+		expect(await read({ preserveCompletionContentPresence: true })).toEqual([
+			first,
+			{ ...common, metadata: { event_status: "completed", openagentpack_content_present: false } },
+			{ ...common, metadata: { event_status: "completed", openagentpack_content_present: true } },
+		]);
+	}
+});
+
 test("keeps API key authorization on the default Bailian client", async () => {
 	setDefaultFetch(async (_input, init) => {
 		expect(new Headers(init?.headers).get("authorization")).toBe("Bearer public-api-test");

@@ -26,6 +26,13 @@ or executor primitives.
 `push`、`seed`、`clear`，不暴露内部累加器或 Provider 类型，不包含 HTTP、凭据和重试策略。
 已有单事件 mapper 与 sanitizer 继续保留；SDK 主入口和调用方默认行为不变。
 
+百炼 Inner API 客户端的 `streamSessionEvents(id, options)` 和
+`createBailianSessionEventNormalizer(options)` 均可传入 `preserveCompletionContentPresence: true`。
+启用后，`message` 和 `reasoning` 的实时完成快照会在 `metadata.openagentpack_content_present`
+记录当前完成帧是否提供了 `content`。省略该字段时标记为 `false`，快照保留累计正文。
+显式提供空文本或空数组时标记为 `true`，快照按传入内容更新。仅通知完成后，即使明确终稿的
+正文与累计值完全相同，也会再投递一次。重复的相同终稿仍会去重。历史查询和 `seed` 不添加标记。
+
 ## Service APIs
 
 The public entry exposes domain workflows that return structured domain results.

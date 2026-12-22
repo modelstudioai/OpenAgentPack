@@ -7,7 +7,7 @@ import { toCloudAgent, toRestFileInfo } from "../shared.ts";
 import { resolveBailianApiBaseUrl } from "./api-base-url.ts";
 import { BailianClient } from "./client.ts";
 import { toSessionEvent } from "./event-mapper.ts";
-import { createBailianSessionEventNormalizer } from "./event-normalizer.ts";
+import { type BailianSessionEventNormalizerOptions, createBailianSessionEventNormalizer } from "./event-normalizer.ts";
 import { correlateBailianHistoryEvents } from "./history-event-correlation.ts";
 import { bailianSessionListParams, toRuntimeResourceMountPath } from "./session-requests.ts";
 
@@ -51,6 +51,9 @@ export interface BailianInnerApiSessionListFilters {
 interface RequestOptions {
 	signal?: AbortSignal;
 }
+
+type InnerApiStreamOptions = Pick<EventStreamOptions, "event_deltas" | "signal" | "onReady"> &
+	Pick<BailianSessionEventNormalizerOptions, "preserveCompletionContentPresence">;
 
 export class ManagedApiResponseError extends Error {
 	constructor(
@@ -220,14 +223,12 @@ export function createBailianInnerApiClient({ baseUrl, fetch }: BailianInnerApiC
 				next_page: page.next_page ?? null,
 			};
 		},
-		async *streamSessionEvents(
-			id: string,
-			options: Pick<EventStreamOptions, "event_deltas" | "signal" | "onReady"> = {},
-		): AsyncGenerator<SessionEvent> {
+		async *streamSessionEvents(id: string, options: InnerApiStreamOptions = {}): AsyncGenerator<SessionEvent> {
+			const { preserveCompletionContentPresence, ...transport } = options;
 			const query = new URLSearchParams();
 			for (const type of new Set(options.event_deltas)) query.append("event_deltas[]", type);
-			const source = http.sse(withQuery(`/sessions/${pathId(id)}/events/stream`, query), options, true);
-			const normalizer = createBailianSessionEventNormalizer(eventPolicy);
+			const source = http.sse(withQuery(`/sessions/${pathId(id)}/events/stream`, query), transport, true);
+			const normalizer = createBailianSessionEventNormalizer({ ...eventPolicy, preserveCompletionContentPresence });
 			try {
 				for await (const raw of source) {
 					const event = normalizer.push(raw);
