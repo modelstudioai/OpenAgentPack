@@ -86,6 +86,7 @@
 		"postcss": "8.5.23",
 		"prosemirror-model": "1.25.11",
 		"prosemirror-view": "1.42.3",
+		"semver": "7.8.6",
 		"source-map-js": "1.2.2"
 	},
 	"patchedDependencies": {
